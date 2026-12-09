@@ -11,7 +11,12 @@ const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 export const updateMeSchema = z.object({
   expandedCategories: z.array(id).max(5000).optional(),
+  /** IANA time zone of the browser, e.g. "Europe/Stockholm". */
+  timezone: z.string().regex(/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/).max(64).optional(),
 });
+
+/** "HH:MM", 24 hours. */
+export const timeOfDay = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 
 export const categoryInput = z.object({
   name: z.string().trim().min(1).max(200),
@@ -42,6 +47,7 @@ export const itemInput = z.object({
   categoryId: id.nullable().optional(),
   parentId: id.nullable().optional(),
   dueDate: isoDate.nullable().optional(),
+  dueTime: timeOfDay.nullable().optional(),
   /** Put it first instead of last. */
   first: z.boolean().optional(),
 });
@@ -49,6 +55,10 @@ export const itemPatch = z.object({
   title: z.string().trim().min(1).max(500).optional(),
   description: z.string().max(200_000).nullable().optional(),
   dueDate: isoDate.nullable().optional(),
+  /** Needs a due date; null = all day. */
+  dueTime: timeOfDay.nullable().optional(),
+  /** Repeats come from Todoist; here they can only be removed. */
+  recurrence: z.null().optional(),
   /** Custom field values by field id; an empty string or null removes a value. */
   values: z.record(z.string().regex(/^\d+$/), z.string().max(10_000).nullable()).optional(),
 });
@@ -64,7 +74,6 @@ export const completeSchema = z.object({ all: z.boolean().optional() });
 
 export const commentInput = z.object({ body: z.string().max(100_000) });
 
-export const todoistImportSchema = z.object({ token: z.string().trim().min(10).max(200) });
 
 // ---- Output ----
 
@@ -76,6 +85,7 @@ export interface Me {
   nickname: string;
   locale: string;
   expandedCategories: number[];
+  timezone: string | null;
 }
 
 export interface Category {
@@ -119,6 +129,8 @@ export interface ItemRow {
   hasDescription: boolean;
   position: number;
   dueDate: string | null;
+  dueTime: string | null;
+  recurrence: string | null;
   done: boolean;
   doneAt: string | null;
   subOpen: number;
@@ -168,10 +180,33 @@ export interface TreeNode {
   position: number;
 }
 
-export interface TodoistImportResult {
-  categories: number;
-  items: number;
-  comments: number;
-  files: number;
-  skippedFiles: number;
+
+// ---- Integrations ----
+
+export const todoistConnectSchema = z.object({ token: z.string().trim().min(10).max(200) });
+export const pushoverSchema = z.object({
+  user: z.string().trim().regex(/^[A-Za-z0-9]{20,40}$/),
+  token: z.string().trim().regex(/^[A-Za-z0-9]{20,40}$/),
+});
+export const notifySchema = z.object({
+  /** Daily summary at this local time, or null for none. */
+  morning: timeOfDay.nullable().optional(),
+  /** Notify when an item with a time is due. */
+  due: z.boolean().optional(),
+  /** Minutes before the due time. */
+  before: z.number().int().min(0).max(1440).optional(),
+});
+
+export interface Integrations {
+  timezone: string;
+  todoist: {
+    /** off | ok | error | token */
+    status: string;
+    lastSyncAt: string | null;
+    lastError: string | null;
+    /** Changes here not yet in Todoist. */
+    pending: number;
+    syncing: boolean;
+  };
+  pushover: { configured: boolean; morning: string | null; due: boolean; before: number };
 }

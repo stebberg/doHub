@@ -4,7 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import type { Comment, FileInfo, ItemRow } from '@dohub/shared';
 import type { DbOrTx } from '../db/client.js';
-import { comments, files, itemValues, items } from '../db/schema.js';
+import { comments, files, itemValues, items, tdDeletes, users } from '../db/schema.js';
 import { config } from '../config.js';
 
 // ---- Files on disk ----
@@ -42,10 +42,34 @@ export async function subtreeIds(db: DbOrTx, rootIds: number[]): Promise<number[
   return all;
 }
 
-/** Deletes items with their subitems, values, comments and files (also on disk). */
-export async function deleteItems(db: DbOrTx, userId: number, rootIds: number[]) {
+// ---- Todoist sync bookkeeping ----
+
+/** "Changed here since the last push to Todoist" (a counter, so a change during a push isn't lost). */
+export const dirty = sql`td_dirty + 1`;
+
+/** Remembers Todoist ids of deleted things so the next sync deletes them there too (only when connected). */
+export async function rememberDeletes(db: DbOrTx, userId: number, kind: 'item' | 'project' | 'section' | 'note', todoistIds: (string | null)[]) {
+  const tids = todoistIds.filter((x): x is string => !!x);
+  if (!tids.length) return;
+  const [u] = await db.select({ status: users.tdStatus }).from(users).where(eq(users.id, userId));
+  if (!u || u.status === 'off') return;
+  await db.insert(tdDeletes).values(tids.map((t) => ({
+    userId, kind: kind === 'project' && t.startsWith('section:') ? 'section' : kind,
+    todoistId: t.replace(/^section:/, ''),
+  })));
+}
+
+/**
+ * Deletes items with their subitems, values, comments and files (also on disk).
+ * `fromTodoist`: the deletion came from Todoist, so nothing is sent back there.
+ */
+export async function deleteItems(db: DbOrTx, userId: number, rootIds: number[], fromTodoist = false) {
   if (!rootIds.length) return;
   const ids = await subtreeIds(db, rootIds);
+  if (!fromTodoist) {
+    const tops = await db.select({ tid: items.todoistId }).from(items).where(inArray(items.id, rootIds));
+    await rememberDeletes(db, userId, 'item', tops.map((t) => t.tid));
+  }
   const commentRows = await db.select({ id: comments.id }).from(comments).where(inArray(comments.itemId, ids));
   const commentIds = commentRows.map((c) => c.id);
   const fileRows = await db.select().from(files).where(and(eq(files.userId, userId),
@@ -76,6 +100,7 @@ export async function toRows(db: DbOrTx, rows: (typeof items.$inferSelect)[]): P
   return rows.map((r) => ({
     id: r.id, categoryId: r.categoryId, parentId: r.parentId, title: r.title,
     hasDescription: !!r.description?.trim(), position: r.position, dueDate: r.dueDate,
+    dueTime: r.dueDate ? r.dueTime : null, recurrence: r.recurrence,
     done: !!r.doneAt, doneAt: r.doneAt?.toISOString() ?? null,
     subOpen: Number(sub.get(r.id)?.open ?? 0), subTotal: Number(sub.get(r.id)?.total ?? 0),
     commentCount: com.get(r.id) ?? 0, fileCount: fil.get(r.id) ?? 0,

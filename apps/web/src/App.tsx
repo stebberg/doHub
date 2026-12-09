@@ -7,6 +7,7 @@ import { Sidebar } from './components/Sidebar';
 import { ContextMenuHost } from './components/ContextMenu';
 import { openAddDialog } from './components/AddDialog';
 import { Icon } from './components/Icon';
+import { useBackgroundSync } from './lib/background';
 import ListPage from './pages/ListPage';
 import ItemPage from './pages/ItemPage';
 import DatedPage from './pages/DatedPage';
@@ -44,6 +45,7 @@ function Shell() {
   const loc = useLocation();
   const nav = useNavigate();
   const inCat = useMatch('/c/:id');
+  useBackgroundSync();
   useEffect(() => setDrawer(false), [loc.pathname]);
   const quickAdd = async () => {
     setDrawer(false);

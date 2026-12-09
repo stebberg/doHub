@@ -78,6 +78,13 @@ export function dueLabel(iso: string): string {
   if (iso > today && iso <= addDays(today, 6)) return date.toLocaleDateString('en-GB', { weekday: 'long' });
   return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', ...(y !== new Date().getFullYear() && { year: 'numeric' }) });
 }
-export const dueClass = (iso: string | null) => (!iso ? '' : iso < todayIso() ? 'overdue' : iso === todayIso() ? 'today' : 'later');
+export function dueClass(iso: string | null, time?: string | null) {
+  if (!iso) return '';
+  const today = todayIso();
+  if (iso < today) return 'overdue';
+  if (iso > today) return 'later';
+  if (time) { const now = new Date(); const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`; if (time < hm) return 'overdue'; }
+  return 'today';
+}
 
 export const formatSize = (n: number) => (n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(0)} KB` : `${(n / 1048576).toFixed(1)} MB`);

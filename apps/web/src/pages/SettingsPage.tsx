@@ -1,31 +1,157 @@
-import { useEffect, useState } from 'react';
-import type { TodoistImportResult } from '@dohub/shared';
+import { useEffect, useState, type ReactNode } from 'react';
+import type { Integrations } from '@dohub/shared';
 import { api, errorKey, publicConfig } from '../lib/api';
-import { changed } from '../lib/data';
+import { changed, toast } from '../lib/data';
 import { useSession } from '../lib/session';
+import { confirmDialog } from '../components/Dialogs';
 import i18n from '../i18n';
+
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }) : 'never');
+
+function useIntegrations() {
+  const [state, setState] = useState<Integrations | null>(null);
+  const reload = () => api.get<Integrations>('/integrations').then(setState).catch(() => undefined);
+  useEffect(() => { void reload(); }, []);
+  // While a sync runs, look again shortly.
+  useEffect(() => {
+    if (!state?.todoist.syncing) return;
+    const t = setTimeout(() => { void reload(); changed(); }, 2000);
+    return () => clearTimeout(t);
+  }, [state]);
+  return { state, setState, reload };
+}
+
+/** Runs an action; shows its error under the form instead of a toast. */
+function useAction() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = async <T,>(fn: () => Promise<T>): Promise<T | undefined> => {
+    setBusy(true); setError(null);
+    try { return await fn(); } catch (e) { setError(i18n.t(errorKey(e))); return undefined; } finally { setBusy(false); }
+  };
+  return { busy, error, go };
+}
+
+function TodoistCard({ s, set }: { s: Integrations; set: (v: Integrations) => void }) {
+  const [token, setToken] = useState('');
+  const a = useAction();
+  const td = s.todoist;
+  const connected = td.status !== 'off';
+  const status: Record<string, ReactNode> = {
+    ok: <span className="success">Connected</span>,
+    error: <span className="error">Connected, but the last sync failed</span>,
+    token: <span className="error">Todoist refused the token – connect again with a new one</span>,
+  };
+  return (
+    <section className="card stack">
+      <h2>Todoist</h2>
+      <p className="muted small">
+        Two-way sync: projects are categories, sections are subcategories, tasks and subtasks are items, with due dates (and times),
+        repeats, descriptions and comments. Changes go both ways within a minute – right away while doHub is open.
+        Custom fields, files on items, icons and colours stay in doHub.
+      </p>
+      {connected && td.status !== 'token' ? (
+        <>
+          <p>{status[td.status] ?? td.status}{td.syncing && <span className="muted"> · syncing…</span>}</p>
+          <p className="muted small">
+            Last sync: {when(td.lastSyncAt)}{td.pending > 0 && ` · ${td.pending} change${td.pending === 1 ? '' : 's'} waiting to be sent`}
+          </p>
+          {td.lastError && <p className="error small">{td.lastError}</p>}
+          <div className="row wrap">
+            <button className="btn secondary" disabled={a.busy} onClick={() => void a.go(async () => {
+              const r = await api.post<{ applied: number }>('/integrations/todoist/sync?force=1');
+              if (r.applied) changed();
+              set(await api.get<Integrations>('/integrations'));
+              toast(r.applied ? `${r.applied} change${r.applied === 1 ? '' : 's'} from Todoist` : 'Up to date');
+            })}>Sync now</button>
+            <button className="btn danger" disabled={a.busy} onClick={async () => {
+              if (!(await confirmDialog('Stop syncing with Todoist? Everything stays in doHub (and in Todoist); connecting again continues where it left off.'))) return;
+              const r = await a.go(() => api.del<Integrations>('/integrations/todoist'));
+              if (r) set(r);
+            }}>Disconnect</button>
+          </div>
+        </>
+      ) : (
+        <>
+          {td.status === 'token' && <p>{status.token}</p>}
+          <p className="muted small">
+            Paste your API token from Todoist → Settings → Integrations → Developer. It is stored encrypted and only used for the sync.
+            The first sync links what already matches (same names), brings in the rest and sends what is only in doHub to Todoist.
+          </p>
+          <form className="row wrap" onSubmit={async (e) => {
+            e.preventDefault();
+            const r = await a.go(() => api.post<Integrations>('/integrations/todoist', { token: token.trim() }));
+            if (r) { set(r); setToken(''); window.dispatchEvent(new Event('dohub:integrations')); }
+          }}>
+            <input className="grow" type="password" autoComplete="off" placeholder="Todoist API token" value={token} onChange={(e) => setToken(e.target.value)} />
+            <button className="btn" disabled={a.busy || token.trim().length < 10}>{a.busy ? 'Connecting…' : 'Connect'}</button>
+          </form>
+        </>
+      )}
+      {a.error && <p className="error">{a.error}</p>}
+    </section>
+  );
+}
+
+function PushoverCard({ s, set }: { s: Integrations; set: (v: Integrations) => void }) {
+  const [user, setUser] = useState('');
+  const [token, setToken] = useState('');
+  const [morning, setMorning] = useState(s.pushover.morning ?? '');
+  const a = useAction();
+  const po = s.pushover;
+  const save = (patch: Record<string, unknown>) => a.go(async () => set(await api.patch<Integrations>('/integrations/notify', patch)));
+  return (
+    <section className="card stack">
+      <h2>Notifications (Pushover)</h2>
+      {po.configured ? (
+        <>
+          <p><span className="success">Pushover is set up.</span> <span className="muted small">Times are in {s.timezone}.</span></p>
+          <label className="row wrap">
+            <input type="checkbox" checked={!!po.morning} onChange={(e) => { const v = e.target.checked ? morning || '07:30' : null; setMorning(v ?? ''); void save({ morning: v }); }} />
+            <span>A summary of the day at</span>
+            <input type="time" value={morning} disabled={!po.morning} onChange={(e) => setMorning(e.target.value)}
+              onBlur={() => { if (po.morning && morning && morning !== po.morning) void save({ morning }); }} />
+          </label>
+          <label className="row wrap">
+            <input type="checkbox" checked={po.due} onChange={(e) => void save({ due: e.target.checked })} />
+            <span>A reminder when an item with a time is due,</span>
+            <select value={po.before} disabled={!po.due} onChange={(e) => void save({ before: Number(e.target.value) })}>
+              {[[0, 'at the time'], [5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before']]
+                .map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </label>
+          <div className="row wrap">
+            <button className="btn secondary" disabled={a.busy} onClick={() => void a.go(async () => { await api.post('/integrations/pushover/test'); toast('Sent – check your phone'); })}>Send a test</button>
+            <button className="btn danger" disabled={a.busy} onClick={async () => { const r = await a.go(() => api.del<Integrations>('/integrations/pushover')); if (r) set(r); }}>Remove keys</button>
+          </div>
+        </>
+      ) : (
+        <>
+          <p className="muted small">
+            Get notifications on your phone with the Pushover app. On pushover.net, copy <strong>your user key</strong>, and
+            create an application (name it doHub) to get its <strong>API token</strong>. Both are stored encrypted.
+          </p>
+          <form className="stack" onSubmit={async (e) => {
+            e.preventDefault();
+            const r = await a.go(() => api.put<Integrations>('/integrations/pushover', { user: user.trim(), token: token.trim() }));
+            if (r) { set(r); setUser(''); setToken(''); }
+          }}>
+            <input placeholder="Your user key" autoComplete="off" value={user} onChange={(e) => setUser(e.target.value)} />
+            <input type="password" placeholder="Application API token" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} />
+            <div><button className="btn" disabled={a.busy || user.trim().length < 20 || token.trim().length < 20}>Save</button></div>
+          </form>
+        </>
+      )}
+      {a.error && <p className="error">{a.error}</p>}
+    </section>
+  );
+}
 
 export default function SettingsPage() {
   const { me } = useSession();
-  const [token, setToken] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<TodoistImportResult | null>(null);
-  const [error, setError] = useState<string | null>(null);
   const [foapps, setFoapps] = useState('https://foapps.com');
+  const { state, setState } = useIntegrations();
   useEffect(() => { document.title = 'Settings · doHub'; void publicConfig().then((c) => setFoapps(c.foappsUrl)); }, []);
-
-  const runImport = async () => {
-    setBusy(true); setError(null); setResult(null);
-    try {
-      setResult(await api.post<TodoistImportResult>('/import/todoist', { token }));
-      setToken('');
-      changed();
-    } catch (e) {
-      setError(i18n.t(errorKey(e)));
-    } finally {
-      setBusy(false);
-    }
-  };
 
   return (
     <main className="main settings">
@@ -38,27 +164,8 @@ export default function SettingsPage() {
         <div><a className="btn secondary" href={`${foapps}/account`} target="_blank" rel="noreferrer">Manage account on foapps.com</a></div>
       </section>
 
-      <section className="card stack">
-        <h2>Import from Todoist</h2>
-        <p className="muted small">
-          Brings your Todoist projects (as categories), sections (as subcategories), tasks and subtasks, due dates,
-          descriptions and comments with their files into doHub. Done tasks aren't included. Running it again only adds what is new.
-        </p>
-        <p className="muted small">
-          Your API token is in Todoist under Settings → Integrations → Developer. It is only used for this import and isn't stored.
-        </p>
-        <form className="row wrap" onSubmit={(e) => { e.preventDefault(); if (token.trim()) void runImport(); }}>
-          <input className="grow" type="password" autoComplete="off" placeholder="Todoist API token" value={token} onChange={(e) => setToken(e.target.value)} />
-          <button className="btn" disabled={busy || token.trim().length < 10}>{busy ? 'Importing…' : 'Import'}</button>
-        </form>
-        {error && <p className="error">{error}</p>}
-        {result && (
-          <p className="success">
-            Imported {result.categories} categories, {result.items} items, {result.comments} comments and {result.files} files.
-            {result.skippedFiles > 0 && ` ${result.skippedFiles} files could not be fetched.`}
-          </p>
-        )}
-      </section>
+      {state ? <TodoistCard s={state} set={setState} /> : <section className="card muted">…</section>}
+      {state && <PushoverCard s={state} set={setState} />}
     </main>
   );
 }

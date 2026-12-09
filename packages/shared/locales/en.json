@@ -51,7 +51,9 @@
     "todoist_failed": "The import from Todoist failed.",
     "session_blocked": "Couldn't check your login ({{status}} {{type}}).",
     "login_loop": "Logging in didn't stick – your browser may be blocking cookies for foapps.com.",
-    "try_again": "Try again"
+    "try_again": "Try again",
+    "pushover_keys": "Pushover didn't accept these keys – check the user key and the application token.",
+    "pushover_failed": "Pushover couldn't send the message."
   },
   "due": {
     "today": "Today",

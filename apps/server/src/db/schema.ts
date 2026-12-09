@@ -15,6 +15,27 @@ export const users = mysqlTable('users', {
   blocked: boolean('blocked').notNull().default(false),
   /** Category ids open in the sidebar tree (JSON array). */
   expandedCategories: text('expanded_categories'),
+  /** IANA zone from the browser, for reminders at the right local time. */
+  timezone: varchar('timezone', { length: 64 }),
+  // Todoist two-way sync. The token is encrypted (lib/secrets.ts).
+  tdToken: text('td_token'),
+  tdSyncToken: text('td_sync_token'),
+  tdInboxId: varchar('td_inbox_id', { length: 40 }),
+  /** off | ok | error | token (Todoist refused the token). */
+  tdStatus: varchar('td_status', { length: 20 }).notNull().default('off'),
+  tdLastSyncAt: datetime('td_last_sync_at', { mode: 'date' }),
+  tdLastError: varchar('td_last_error', { length: 500 }),
+  /** One sync at a time per person, across server processes. */
+  tdLockUntil: datetime('td_lock_until', { mode: 'date' }),
+  // Pushover notifications (both keys encrypted).
+  poUser: text('po_user'),
+  poToken: text('po_token'),
+  /** "07:30": a summary of the day at that time; null = none. */
+  notifyMorning: varchar('notify_morning', { length: 5 }),
+  /** A notification when an item with a time is due. */
+  notifyDue: boolean('notify_due').notNull().default(true),
+  notifyBefore: int('notify_before').notNull().default(0),
+  lastSummaryOn: date('last_summary_on', { mode: 'string' }),
   createdAt: created(),
 }, (t) => [uniqueIndex('users_account').on(t.accountId)]);
 
@@ -29,6 +50,9 @@ export const categories = mysqlTable('categories', {
   color: varchar('color', { length: 16 }),
   position: int('position').notNull().default(0),
   todoistId: varchar('todoist_id', { length: 40 }),
+  /** Todoist sync: >0 = changed here since the last push; td_state = what Todoist had at the last sync (JSON). */
+  tdDirty: int('td_dirty').notNull().default(0),
+  tdState: text('td_state'),
   createdAt: created(),
 }, (t) => [index('categories_user').on(t.userId, t.parentId, t.position)]);
 
@@ -56,14 +80,25 @@ export const items = mysqlTable('items', {
   description: mediumtext('description'),
   position: int('position').notNull().default(0),
   dueDate: date('due_date', { mode: 'string' }),
+  /** "14:30" local time, or null for all day. */
+  dueTime: varchar('due_time', { length: 5 }),
+  /** Todoist's repeat text ("every monday"); completing moves the date instead. */
+  recurrence: varchar('recurrence', { length: 200 }),
+  /** The due moment a reminder was sent for ("2026-12-09T14:30"). */
+  remindedFor: varchar('reminded_for', { length: 20 }),
   doneAt: datetime('done_at', { mode: 'date' }),
   todoistId: varchar('todoist_id', { length: 40 }),
+  /** Todoist sync: >0 = changed here since the last push; td_state = what Todoist had at the last sync (JSON). */
+  tdDirty: int('td_dirty').notNull().default(0),
+  tdState: text('td_state'),
   createdAt: created(),
   updatedAt: datetime('updated_at', { mode: 'date' }).notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (t) => [
   index('items_list').on(t.userId, t.categoryId, t.parentId, t.position),
   index('items_parent').on(t.parentId, t.position),
   index('items_due').on(t.userId, t.dueDate),
+  index('items_dirty').on(t.userId, t.tdDirty),
+  index('items_todoist').on(t.userId, t.todoistId),
 ]);
 
 /** Custom field values. They stay with the item when it moves to another category. */
@@ -80,6 +115,9 @@ export const comments = mysqlTable('comments', {
   /** Markdown. */
   body: mediumtext('body').notNull(),
   todoistId: varchar('todoist_id', { length: 40 }),
+  /** Todoist sync: >0 = changed here since the last push; td_state = what Todoist had at the last sync (JSON). */
+  tdDirty: int('td_dirty').notNull().default(0),
+  tdState: text('td_state'),
   createdAt: created(),
   updatedAt: datetime('updated_at', { mode: 'date' }).notNull().default(sql`CURRENT_TIMESTAMP`),
 }, (t) => [index('comments_item').on(t.itemId, t.createdAt)]);
@@ -100,3 +138,13 @@ export const files = mysqlTable('files', {
   storageKey: varchar('storage_key', { length: 64 }).notNull(),
   createdAt: created(),
 }, (t) => [index('files_item').on(t.itemId), index('files_comment').on(t.commentId)]);
+
+/** Things deleted here that still have to be deleted in Todoist. */
+export const tdDeletes = mysqlTable('td_deletes', {
+  id: int('id').autoincrement().primaryKey(),
+  userId: int('user_id').notNull(),
+  /** item | project | section | note */
+  kind: varchar('kind', { length: 10 }).notNull(),
+  todoistId: varchar('todoist_id', { length: 48 }).notNull(),
+  createdAt: created(),
+}, (t) => [index('td_deletes_user').on(t.userId)]);

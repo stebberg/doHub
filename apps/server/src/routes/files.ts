@@ -9,7 +9,7 @@ import { requireUser } from '../lib/auth.js';
 import { ApiError, badInput, notFound } from '../lib/errors.js';
 import { clock } from '../lib/clock.js';
 import { config } from '../config.js';
-import { fileDir, filePath, isViewableImage, newStorageKey, removeStored, thumbPath, toFileInfo } from '../lib/store.js';
+import { dirty, fileDir, filePath, isViewableImage, newStorageKey, rememberDeletes, removeStored, thumbPath, toFileInfo } from '../lib/store.js';
 import { ownItem } from './items.js';
 
 const MAX_THUMB = 400 * 1024;
@@ -31,7 +31,7 @@ export async function fileRoutes(app: FastifyInstance, { db }: AppContext) {
     const user = requireUser(req);
     const it = await ownItem(db, user.id, Number(req.params.id));
     const { body } = commentInput.parse(req.body);
-    const [res] = await db.insert(comments).values({ itemId: it.id, userId: user.id, body });
+    const [res] = await db.insert(comments).values({ itemId: it.id, userId: user.id, body, tdDirty: 1 });
     await db.update(items).set({ updatedAt: clock.now() }).where(eq(items.id, it.id));
     return { id: res.insertId };
   });
@@ -40,7 +40,7 @@ export async function fileRoutes(app: FastifyInstance, { db }: AppContext) {
     const user = requireUser(req);
     const c = await ownComment(user.id, Number(req.params.id));
     const { body } = commentInput.parse(req.body);
-    await db.update(comments).set({ body, updatedAt: clock.now() }).where(eq(comments.id, c.id));
+    await db.update(comments).set({ body, updatedAt: clock.now(), tdDirty: dirty }).where(eq(comments.id, c.id));
     return { ok: true };
   });
 
@@ -49,6 +49,7 @@ export async function fileRoutes(app: FastifyInstance, { db }: AppContext) {
     const c = await ownComment(user.id, Number(req.params.id));
     const fileRows = await db.select().from(files).where(eq(files.commentId, c.id));
     await db.delete(files).where(eq(files.commentId, c.id));
+    await rememberDeletes(db, user.id, 'note', [c.todoistId]);
     await db.delete(comments).where(eq(comments.id, c.id));
     for (const f of fileRows) removeStored(user.id, f.storageKey);
     return { ok: true };

@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, like, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, ne, isNotNull, isNull, like, lte, or, sql } from 'drizzle-orm';
 import {
   completeSchema, itemInput, itemPatch, moveItemSchema, orderSchema,
   type ItemDetail, type ItemField, type ItemHit, type TreeNode,
@@ -10,7 +10,7 @@ import { categories, categoryFields, files, itemValues, items } from '../db/sche
 import { requireUser } from '../lib/auth.js';
 import { ApiError, badInput, notFound } from '../lib/errors.js';
 import { clock } from '../lib/clock.js';
-import { commentsFor, deleteItems, placeBefore, siblingsOf, subtreeIds, toFileInfo, toRows } from '../lib/store.js';
+import { commentsFor, deleteItems, dirty, placeBefore, siblingsOf, subtreeIds, toFileInfo, toRows } from '../lib/store.js';
 import { categoryChain, ownCategory, toField } from './categories.js';
 
 type Item = typeof items.$inferSelect;
@@ -41,7 +41,8 @@ async function siblingIds(db: DbOrTx, userId: number, at: { parentId: number | n
 }
 
 async function renumber(db: DbOrTx, ids: number[]) {
-  for (const [i, id] of ids.entries()) await db.update(items).set({ position: i }).where(eq(items.id, id));
+  // Only rows whose place changed count as changed (for Todoist).
+  for (const [i, id] of ids.entries()) await db.update(items).set({ position: i, tdDirty: dirty }).where(and(eq(items.id, id), ne(items.position, i)));
 }
 
 /** "Category › Sub › Parent item" for hits in Today, Upcoming and search. */
@@ -96,7 +97,7 @@ export async function itemRoutes(app: FastifyInstance, { db }: AppContext) {
     const when = req.query.view === 'upcoming' ? gt(items.dueDate, today) : lte(items.dueDate, today);
     const rows = await db.select().from(items)
       .where(and(eq(items.userId, user.id), isNull(items.doneAt), isNotNull(items.dueDate), when))
-      .orderBy(asc(items.dueDate), asc(items.position), asc(items.id)).limit(1000);
+      .orderBy(asc(items.dueDate), sql`${items.dueTime} is null`, asc(items.dueTime), asc(items.position), asc(items.id)).limit(1000);
     return { items: await withPaths(db, user.id, rows) };
   });
 
@@ -176,7 +177,7 @@ export async function itemRoutes(app: FastifyInstance, { db }: AppContext) {
       const sibs = await siblingIds(tx, user.id, at);
       const [res] = await tx.insert(items).values({
         userId: user.id, categoryId, parentId, title: input.title, description: input.description ?? null,
-        dueDate: input.dueDate ?? null, position: sibs.length,
+        dueDate: input.dueDate ?? null, dueTime: input.dueDate ? input.dueTime ?? null : null, position: sibs.length, tdDirty: 1,
       });
       if (input.first) await renumber(tx, [res.insertId, ...sibs]);
       return res.insertId;
@@ -189,8 +190,11 @@ export async function itemRoutes(app: FastifyInstance, { db }: AppContext) {
     const user = requireUser(req);
     const it = await ownItem(db, user.id, Number(req.params.id));
     const { values, ...rest } = itemPatch.parse(req.body);
+    // No date, no time; a new date without a time keeps the old time.
+    if (rest.dueDate === null) Object.assign(rest, { dueTime: null, recurrence: null });
+    if (rest.dueTime && !(rest.dueDate ?? it.dueDate)) throw badInput();
     await db.transaction(async (tx) => {
-      if (Object.keys(rest).length) await tx.update(items).set({ ...rest, updatedAt: clock.now() }).where(eq(items.id, it.id));
+      if (Object.keys(rest).length) await tx.update(items).set({ ...rest, updatedAt: clock.now(), tdDirty: dirty }).where(eq(items.id, it.id));
       if (values) {
         const fieldIds = Object.keys(values).map(Number);
         const owned = fieldIds.length ? await tx.select({ id: categoryFields.id }).from(categoryFields)
@@ -221,7 +225,7 @@ export async function itemRoutes(app: FastifyInstance, { db }: AppContext) {
     if (open.length && !all) return reply.status(409).send({ error: 'open_subitems', count: open.length });
     const now = clock.now();
     const done = [it.id, ...open.map((o) => o.id)];
-    await db.update(items).set({ doneAt: now, updatedAt: now }).where(and(inArray(items.id, done), isNull(items.doneAt)));
+    await db.update(items).set({ doneAt: now, updatedAt: now, tdDirty: dirty }).where(and(inArray(items.id, done), isNull(items.doneAt)));
     return { ok: true, completed: done.length };
   });
 
@@ -230,7 +234,7 @@ export async function itemRoutes(app: FastifyInstance, { db }: AppContext) {
     const user = requireUser(req);
     const it = await ownItem(db, user.id, Number(req.params.id));
     const ids = [it.id, ...(await ancestorsOf(db, it)).filter((a) => a.doneAt).map((a) => a.id)];
-    await db.update(items).set({ doneAt: null, updatedAt: clock.now() }).where(inArray(items.id, ids));
+    await db.update(items).set({ doneAt: null, updatedAt: clock.now(), tdDirty: dirty }).where(inArray(items.id, ids));
     return { ok: true };
   });
 
@@ -251,7 +255,7 @@ export async function itemRoutes(app: FastifyInstance, { db }: AppContext) {
       to = { parentId: null, categoryId: it.categoryId };
     }
     await db.transaction(async (tx) => {
-      await tx.update(items).set({ parentId: to.parentId, categoryId: to.categoryId, updatedAt: clock.now() }).where(eq(items.id, it.id));
+      await tx.update(items).set({ parentId: to.parentId, categoryId: to.categoryId, updatedAt: clock.now(), tdDirty: dirty }).where(eq(items.id, it.id));
       if (to.categoryId !== it.categoryId) {
         const sub = (await subtreeIds(tx, [it.id])).filter((x) => x !== it.id);
         if (sub.length) await tx.update(items).set({ categoryId: to.categoryId }).where(inArray(items.id, sub));

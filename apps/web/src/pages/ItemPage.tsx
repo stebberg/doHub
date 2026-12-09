@@ -9,7 +9,7 @@ import { DescriptionEditor } from '../components/TextEditor';
 import { FieldsForm, SubTree } from '../components/ItemParts';
 import { FileDrop, FileGrid } from '../components/Files';
 import { Comments } from '../components/Comments';
-import { pickDate } from '../components/DatePicker';
+import { editDue } from '../components/DatePicker';
 import { openMenu } from '../components/ContextMenu';
 import { Icon } from '../components/Icon';
 
@@ -72,9 +72,10 @@ export default function ItemPage() {
       </header>
 
       <div className="item-props">
-        <button className="prop" onClick={async () => { const d = await pickDate(it.dueDate); if (d !== undefined) void run(() => api.patch(`/items/${it.id}`, { dueDate: d })); }}>
-          {it.dueDate ? <DueChip date={it.dueDate} /> : <span className="muted"><Icon name="calendar" size={14} /> Due date</span>}
+        <button className="prop" onClick={() => void editDue(it)}>
+          {it.dueDate ? <DueChip date={it.dueDate} time={it.dueTime} /> : <span className="muted"><Icon name="calendar" size={14} /> Due date</span>}
         </button>
+        {it.recurrence && <span className="prop repeat-chip" title="Completing it moves it to the next date">↻ {it.recurrence}</span>}
         {it.done && it.doneAt && <span className="muted small">Done {new Date(it.doneAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</span>}
         {it.parentId && <button className="prop muted small" onClick={() => void moveItem(it.id, { toTop: true })}>Make top item</button>}
       </div>

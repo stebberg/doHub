@@ -6,7 +6,7 @@ import { dueClass, dueLabel, run, toast } from '../lib/data';
 import { dragProps, dropProps, dragging, zoneOf, type Zone } from '../lib/dnd';
 import { deleteItem, moveItem, toggleDone } from '../lib/actions';
 import { menuHandlers, openMenu, type MenuItem } from './ContextMenu';
-import { pickDate } from './DatePicker';
+import { editDue } from './DatePicker';
 import { Icon } from './Icon';
 
 /** The round check button; done items show a check. */
@@ -20,15 +20,19 @@ export function CheckButton({ done, onToggle, small }: { done: boolean; onToggle
   );
 }
 
-export function DueChip({ date }: { date: string }) {
-  return <span className={`due ${dueClass(date)}`}><Icon name="calendar" size={12} />{dueLabel(date)}</span>;
+export function DueChip({ date, time, recurrence }: { date: string; time?: string | null; recurrence?: string | null }) {
+  return (
+    <span className={`due ${dueClass(date, time)}`} title={recurrence ? `Repeats ${recurrence}` : undefined}>
+      <Icon name="calendar" size={12} />{dueLabel(date)}{time && ` ${time}`}{recurrence && <span className="repeat" aria-label={`repeats ${recurrence}`}>↻</span>}
+    </span>
+  );
 }
 
 export function itemMenu(it: ItemRow, nav: (to: string) => void): MenuItem[] {
   return [
     { label: 'Open', onClick: () => nav(`/i/${it.id}`) },
     { label: it.done ? 'Mark as not done' : 'Mark as done', onClick: () => void toggleDone(it.id, it.done) },
-    { label: 'Due date…', onClick: async () => { const d = await pickDate(it.dueDate); if (d !== undefined) void run(() => api.patch(`/items/${it.id}`, { dueDate: d })); } },
+    { label: 'Due date…', onClick: () => void editDue(it) },
     ...(it.parentId ? [{ label: 'Make top item', onClick: () => void moveItem(it.id, { toTop: true }) }] : []),
     { label: 'Move to Inbox', disabled: !it.categoryId && !it.parentId, onClick: () => void moveItem(it.id, { categoryId: null }) },
     { separator: true, label: '' },
@@ -58,7 +62,7 @@ export function ItemRowView({ it, path, draggable = true, onDropOn }: {
         <a className="item-title" href={`/i/${it.id}`} onClick={(e) => { e.preventDefault(); }} draggable={false}>{it.title}</a>
         {(path || it.dueDate || it.subTotal > 0 || it.commentCount > 0 || it.fileCount > 0 || it.hasDescription) && (
           <div className="item-meta">
-            {it.dueDate && !it.done && <DueChip date={it.dueDate} />}
+            {it.dueDate && !it.done && <DueChip date={it.dueDate} time={it.dueTime} recurrence={it.recurrence} />}
             {it.subTotal > 0 && <span title="Subitems done"><Icon name="subitems" size={13} />{it.subTotal - it.subOpen}/{it.subTotal}</span>}
             {it.commentCount > 0 && <span title="Comments"><Icon name="comment" size={13} />{it.commentCount}</span>}
             {it.fileCount > 0 && <span title="Files"><Icon name="paperclip" size={13} />{it.fileCount}</span>}

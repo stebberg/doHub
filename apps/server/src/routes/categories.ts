@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import {
   categoryInput, categoryPatch, fieldInput, fieldPatch, moveCategorySchema, orderSchema,
   type Category, type Field,
@@ -9,7 +9,7 @@ import type { DbOrTx } from '../db/client.js';
 import { categories, categoryFields, itemValues, items } from '../db/schema.js';
 import { requireUser } from '../lib/auth.js';
 import { badInput, notFound } from '../lib/errors.js';
-import { deleteItems, placeBefore } from '../lib/store.js';
+import { deleteItems, dirty, placeBefore, rememberDeletes } from '../lib/store.js';
 
 export function toField(f: typeof categoryFields.$inferSelect): Field {
   let options: string[] | null = null;
@@ -42,7 +42,7 @@ export async function categoryChain(db: DbOrTx, userId: number, id: number | nul
 }
 
 async function renumber(db: DbOrTx, ids: number[]) {
-  for (const [i, id] of ids.entries()) await db.update(categories).set({ position: i }).where(eq(categories.id, id));
+  for (const [i, id] of ids.entries()) await db.update(categories).set({ position: i, tdDirty: dirty }).where(and(eq(categories.id, id), ne(categories.position, i)));
 }
 
 const siblingCond = (userId: number, parentId: number | null) =>
@@ -69,7 +69,7 @@ export async function categoryRoutes(app: FastifyInstance, { db }: AppContext) {
     const [{ max }] = (await db.select({ max: sql<number | null>`max(${categories.position})` }).from(categories)
       .where(siblingCond(user.id, parentId))) as [{ max: number | null }];
     const [res] = await db.insert(categories).values({
-      userId: user.id, parentId, name: input.name, icon: input.icon ?? null, color: input.color ?? null, position: (max ?? -1) + 1,
+      userId: user.id, parentId, name: input.name, icon: input.icon ?? null, color: input.color ?? null, position: (max ?? -1) + 1, tdDirty: 1,
     });
     return { id: res.insertId };
   });
@@ -78,7 +78,7 @@ export async function categoryRoutes(app: FastifyInstance, { db }: AppContext) {
     const user = requireUser(req);
     const c = await ownCategory(db, user.id, Number(req.params.id));
     const input = categoryPatch.parse(req.body);
-    if (Object.keys(input).length) await db.update(categories).set(input).where(eq(categories.id, c.id));
+    if (Object.keys(input).length) await db.update(categories).set({ ...input, ...(input.name !== undefined && { tdDirty: dirty }) }).where(eq(categories.id, c.id));
     return { ok: true };
   });
 
@@ -92,7 +92,7 @@ export async function categoryRoutes(app: FastifyInstance, { db }: AppContext) {
       if ((await categorySubtree(db, user.id, c.id)).includes(parentId)) throw badInput();
     }
     await db.transaction(async (tx) => {
-      await tx.update(categories).set({ parentId }).where(eq(categories.id, c.id));
+      await tx.update(categories).set({ parentId, tdDirty: dirty }).where(eq(categories.id, c.id));
       const sibs = await tx.select({ id: categories.id }).from(categories).where(siblingCond(user.id, parentId))
         .orderBy(asc(categories.position), asc(categories.id));
       await renumber(tx, placeBefore(sibs.map((s) => s.id), c.id, beforeId));
@@ -129,6 +129,8 @@ export async function categoryRoutes(app: FastifyInstance, { db }: AppContext) {
         await tx.delete(itemValues).where(inArray(itemValues.fieldId, fieldRows.map((f) => f.id)));
         await tx.delete(categoryFields).where(inArray(categoryFields.categoryId, ids));
       }
+      const tids = await tx.select({ tid: categories.todoistId }).from(categories).where(inArray(categories.id, ids));
+      await rememberDeletes(tx, user.id, 'project', tids.map((t) => t.tid));
       await tx.delete(categories).where(and(eq(categories.userId, user.id), inArray(categories.id, ids)));
     });
     return { ok: true };

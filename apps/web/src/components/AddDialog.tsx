@@ -14,11 +14,12 @@ function AddBody({ categoryId, done }: { categoryId: number | null; done: (v: nu
   const [description, setDescription] = useState('');
   const [cat, setCat] = useState(categoryId ? String(categoryId) : '');
   const [due, setDue] = useState('');
+  const [time, setTime] = useState('');
   const [cats, setCats] = useState<Category[] | null>(null);
   if (!cats) void api.get<{ categories: Category[] }>('/categories').then((r) => setCats(r.categories));
   const submit = async () => {
     const r = await run(() => api.post<{ item: { id: number } }>('/items', {
-      title, description: description.trim() || null, categoryId: cat ? Number(cat) : null, dueDate: due || null,
+      title, description: description.trim() || null, categoryId: cat ? Number(cat) : null, dueDate: due || null, dueTime: due && time ? time : null,
     }));
     if (r) done(r.item.id);
   };
@@ -32,7 +33,8 @@ function AddBody({ categoryId, done }: { categoryId: number | null; done: (v: nu
             <option value="">📥 Inbox</option>
             {indentList(cats ?? []).map(({ c, depth }) => <option key={c.id} value={c.id}>{'  '.repeat(depth)}{c.icon ?? '#'} {c.name}</option>)}
           </select>
-          <input type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+          <input type="date" value={due} onChange={(e) => setDue(e.target.value)} aria-label="Due date" />
+          {due && <input type="time" value={time} onChange={(e) => setTime(e.target.value)} aria-label="Time" />}
           <button type="button" className="btn secondary small" onClick={() => setDue(todayIso())}>Today</button>
           <button type="button" className="btn secondary small" onClick={() => setDue(addDays(todayIso(), 1))}>Tomorrow</button>
         </div>

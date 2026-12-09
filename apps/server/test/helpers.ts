@@ -42,7 +42,7 @@ export async function setupFoapps() {
 let foappsHolder: Awaited<ReturnType<typeof setupFoapps>> | null = null;
 export const foappsTest = () => foappsHolder!;
 
-export async function setup(extra: Partial<Pick<AppContext, 'todoistFetch'>> = {}) {
+export async function setup(extra: Partial<Pick<AppContext, 'fetch'>> = {}) {
   const { db, pool } = createDb(config.databaseUrl);
   // Fresh schema for every test file.
   const [rows] = await pool.query<any[]>('SHOW TABLES');

@@ -16,9 +16,12 @@ import { meRoutes } from './routes/me.js';
 import { categoryRoutes } from './routes/categories.js';
 import { itemRoutes } from './routes/items.js';
 import { fileRoutes } from './routes/files.js';
-import { importRoutes, type TodoistFetch } from './routes/import.js';
+import { integrationRoutes } from './routes/integrations.js';
+import type { Fetch } from './lib/todoist.js';
+import { cancelKicks } from './lib/sync.js';
 
-export interface AppContext { db: Db; foapps?: Foapps; todoistFetch?: TodoistFetch }
+/** `fetch` replaces the network for Todoist and Pushover (tests). */
+export interface AppContext { db: Db; foapps?: Foapps; fetch?: Fetch }
 
 export async function buildApp(ctx: AppContext, opts: { webDist?: string; logger?: boolean } = {}): Promise<FastifyInstance> {
   const app = Fastify({ logger: opts.logger ?? false, trustProxy: (_addr: string, hop: number) => hop < config.trustProxyHops, bodyLimit: 2 * 1024 * 1024 });
@@ -31,6 +34,7 @@ export async function buildApp(ctx: AppContext, opts: { webDist?: string; logger
   const foapps = ctx.foapps ?? connectFoapps({ databaseUrl: config.foappsDatabaseUrl, foappsUrl: config.foappsUrl });
   if (!ctx.foapps) app.addHook('onClose', async () => { await foapps.close(); });
   ctx = { ...ctx, foapps };
+  app.addHook('onClose', async () => { cancelKicks(); });
 
   app.decorateRequest('user', null);
   app.addHook('onRequest', async (request) => {
@@ -62,7 +66,7 @@ export async function buildApp(ctx: AppContext, opts: { webDist?: string; logger
     await categoryRoutes(api, ctx);
     await itemRoutes(api, ctx);
     await fileRoutes(api, ctx);
-    await importRoutes(api, ctx);
+    await integrationRoutes(api, ctx);
   }, { prefix: '/api' });
 
   // In production the same Node app serves the built web app (single domain, no CORS).
