@@ -202,6 +202,51 @@ describe('Todoist two-way sync', () => {
   });
 });
 
+describe('one-way sync', () => {
+  it('only from Todoist: takes Todoist changes, sends nothing back', async () => {
+    const t = td.item('From there');
+    const c = await person();
+    await c.post('/api/integrations/todoist', { token: td.token, direction: 'from' });
+    await c.post('/api/items', { title: 'Only here' });
+    await sync(c);
+    const it = await itemNamed(c, 'From there');
+    expect(it).toBeDefined();
+    await c.patch(`/api/items/${it.id}`, { title: 'Renamed here' });
+    await c.del(`/api/items/${(await itemNamed(c, 'Only here')).id}`);
+    td.put(td.items, { id: t.id, description: 'from Todoist' });
+    await sync(c);
+    expect(td.commandsSeen).toHaveLength(0);
+    expect(td.byContent('From there')).toBeDefined();
+    expect((await itemNamed(c, 'Renamed here')).description).toBe('from Todoist');
+    expect((await c.get('/api/integrations')).body.todoist).toMatchObject({ direction: 'from', pending: 0 });
+
+    // Turning on both ways sends what changed here meanwhile.
+    await c.patch('/api/integrations/todoist', { direction: 'both' });
+    await sync(c);
+    expect(td.items.get(t.id)?.content).toBe('Renamed here');
+  });
+
+  it('only to Todoist: sends changes, links what exists, takes nothing in', async () => {
+    const work = td.project('Work');
+    const t = td.item('Shared task', { project_id: work.id });
+    td.item('Only in Todoist');
+    const c = await person();
+    const w = (await c.post('/api/categories', { name: 'Work' })).body.id;
+    const mine = (await c.post('/api/items', { title: 'Shared task', categoryId: w })).body.item;
+    await c.post('/api/integrations/todoist', { token: td.token, direction: 'to' });
+    await sync(c);
+    expect(await itemNamed(c, 'Only in Todoist')).toBeUndefined();
+    expect([...td.items.values()].filter((i) => i.content === 'Shared task' && !i.is_deleted)).toHaveLength(1);
+    expect([...td.projects.values()].filter((p) => p.name === 'Work' && !p.is_deleted)).toHaveLength(1);
+
+    td.put(td.items, { id: t.id, description: 'changed in Todoist' });
+    await c.patch(`/api/items/${mine.id}`, { title: 'Shared task 2', dueDate: '2026-12-30' });
+    await sync(c);
+    expect(td.items.get(t.id)).toMatchObject({ content: 'Shared task 2', due: { date: '2026-12-30' } });
+    expect((await itemNamed(c, 'Shared task 2')).description).toBeNull();
+  });
+});
+
 describe('cron and Pushover', () => {
   it('needs the secret, syncs, and sends reminders and the morning summary once', async () => {
     const c = await person();

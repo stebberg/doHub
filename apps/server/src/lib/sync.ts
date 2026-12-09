@@ -85,6 +85,11 @@ class Run {
   errors: string[] = [];
   /** Changes from Todoist applied here (the web app reloads when > 0). */
   applied = 0;
+  /**
+   * Only doHub → Todoist: a pull then just links what already exists on both sides (by id, or by name on the
+   * first sync) and records Todoist's state, so the push knows what to change. Nothing here is added, changed or deleted.
+   */
+  linkOnly = false;
 
   constructor(public db: Db, public user: User, public token: string, public fetcher: Fetch) {
     this.tz = user.timezone ?? DEFAULT_TZ;
@@ -375,7 +380,8 @@ class Run {
 
   // ---- Pull: Todoist's changes → here ----
 
-  async pull() {
+  async pull(opts: { linkOnly?: boolean } = {}) {
+    this.linkOnly = !!opts.linkOnly;
     const full = !this.user.tdSyncToken;
     const res: TSyncResponse = await todoistSync(this.fetcher, this.token, {
       sync_token: this.user.tdSyncToken ?? '*',
@@ -426,6 +432,7 @@ class Run {
     if (!c && full) {
       c = [...this.cats.values()].find((x) => !x.todoistId && x.parentId === parentId && x.name.toLowerCase() === remote.name.toLowerCase());
     }
+    if (!c && this.linkOnly) return;
     if (!c) {
       const [r] = await this.db.insert(categories).values({
         userId: this.user.id, parentId, name: remote.name, position: remote.order, todoistId: tid, tdState: json({ ...remote, pos: remote.order }),
@@ -441,17 +448,22 @@ class Run {
     if ((!S || S.name !== remote.name) && c.name !== remote.name) set.name = remote.name;
     if ((!S || S.parent !== remote.parent) && c.parentId !== parentId && !(parentId && this.catSubtree(c.id).includes(parentId))) set.parentId = parentId;
     if (S && S.order !== remote.order && c.position === S.pos) set.position = remote.order;
+    if (this.linkOnly) for (const k of Object.keys(set)) delete set[k as keyof typeof set];
     if (Object.keys(set).length) this.applied++;
     Object.assign(c, set, { todoistId: tid });
     c.tdState = json({ ...remote, pos: c.position });
     this.catByTid.set(tid, c.id);
-    await this.db.update(categories).set({ ...set, todoistId: tid, tdState: c.tdState }).where(eq(categories.id, c.id));
+    // Where this side differs, the next push sends it.
+    const differs = c.name !== remote.name || (remote.kind === 'project' && c.parentId !== parentId);
+    await this.db.update(categories).set({ ...set, todoistId: tid, tdState: c.tdState, ...(differs && c.tdDirty === 0 && { tdDirty: 1 }) })
+      .where(eq(categories.id, c.id));
   }
 
   async pullProjects(list: TProject[], full: boolean) {
     for (const p of Run.parentsFirst(list, (x) => x.parent_id)) {
       if (p.inbox_project) continue;
       if (p.is_deleted || p.is_archived) {
+        if (this.linkOnly) continue;
         const id = this.catByTid.get(p.id);
         if (id) await this.deleteCategoryLocal(id);
         continue;
@@ -465,6 +477,7 @@ class Run {
     for (const s of list) {
       const tid = `section:${s.id}`;
       if (s.is_deleted || s.is_archived || s.project_id === this.inbox) {
+        if (this.linkOnly) continue;
         // Sections in the Inbox aren't categories: their tasks are in the Inbox.
         const id = this.catByTid.get(tid);
         if (id) await this.deleteCategoryLocal(id);
@@ -481,7 +494,7 @@ class Run {
     for (const r of Run.parentsFirst(list, (x) => x.parent_id)) {
       let L = this.itemByTid.has(r.id) ? this.items.get(this.itemByTid.get(r.id)!) : undefined;
       if (r.is_deleted) {
-        if (L) {
+        if (L && !this.linkOnly) {
           await deleteItems(this.db, this.user.id, [L.id], true);
           this.applied++;
           await this.load();
@@ -501,6 +514,7 @@ class Run {
         if (L) claimed.add(L.id);
       }
       const doneAt = remote.done ? new Date(r.completed_at ?? clock.now()) : null;
+      if (!L && this.linkOnly) continue;
       if (!L) {
         const [res] = await this.db.insert(items).values({
           userId: this.user.id, parentId: target.parentId, categoryId: targetCat, title: remote.title,
@@ -537,6 +551,7 @@ class Run {
         if (!target.parentId || !sub.includes(target.parentId)) Object.assign(set, { parentId: target.parentId, categoryId: targetCat });
       }
       if (S && S.order !== remote.order && L.position === S.pos) set.position = remote.order;
+      if (this.linkOnly) for (const k of Object.keys(set)) delete set[k as keyof typeof set];
 
       const changed = Object.keys(set).length > 0;
       if (changed) this.applied++;
@@ -544,7 +559,7 @@ class Run {
       L.tdState = json({ ...remote, pos: L.position });
       // Where this side won, the next push sends it.
       const stillDiffers = L.title !== remote.title || (L.description ?? '') !== remote.desc || !dueEq(localDue(L), remote.due)
-        || !!L.doneAt !== remote.done;
+        || !!L.doneAt !== remote.done || (!this.locMatches(L, remote.loc) && target.categoryId !== undefined);
       await this.db.update(items).set({
         ...set, ...(changed && { updatedAt: clock.now() }), todoistId: r.id, tdState: L.tdState,
         ...(stillDiffers && L.tdDirty === 0 && { tdDirty: 1 }),
@@ -572,7 +587,7 @@ class Run {
     for (const n of list) {
       const C = known.get(n.id);
       if (n.is_deleted) {
-        if (C) {
+        if (C && !this.linkOnly) {
           const fileRows = await this.db.select().from(files).where(eq(files.commentId, C.id));
           await this.db.delete(files).where(eq(files.commentId, C.id));
           await this.db.delete(comments).where(eq(comments.id, C.id));
@@ -584,6 +599,7 @@ class Run {
       const itemId = this.itemByTid.get(n.item_id);
       if (!itemId) continue;
       const state = json({ body: n.content ?? '' } satisfies ComState);
+      if (!C && this.linkOnly) continue;
       if (!C) {
         const [r] = await this.db.insert(comments).values({
           itemId, userId: this.user.id, body: n.content ?? '', todoistId: n.id, tdState: state,
@@ -595,8 +611,9 @@ class Run {
       }
       const S = parse<ComState>(C.tdState);
       const set: Partial<Com> = {};
-      if ((!S || S.body !== n.content) && C.body !== n.content) { set.body = n.content ?? ''; set.updatedAt = clock.now(); this.applied++; }
-      await this.db.update(comments).set({ ...set, tdState: state }).where(eq(comments.id, C.id));
+      if (!this.linkOnly && (!S || S.body !== n.content) && C.body !== n.content) { set.body = n.content ?? ''; set.updatedAt = clock.now(); this.applied++; }
+      const differs = (set.body ?? C.body) !== (n.content ?? '');
+      await this.db.update(comments).set({ ...set, tdState: state, ...(differs && C.tdDirty === 0 && { tdDirty: 1 }) }).where(eq(comments.id, C.id));
     }
   }
 
@@ -657,9 +674,18 @@ export async function syncUser(db: Db, userId: number, fetcher: Fetch): Promise<
     if (!user || !token || user.tdStatus === 'off' || user.tdStatus === 'token') return { ran: false, applied: 0 };
     const run = new Run(db, user, token, fetcher);
     try {
-      if (!user.tdSyncToken) await run.pull(); // first sync: see what Todoist has before sending anything
-      await run.push();
-      await run.pull();
+      const dir = user.tdDirection;
+      if (dir === 'to') {
+        // Only doHub → Todoist: link once, then just send.
+        if (!user.tdSyncToken) await run.pull({ linkOnly: true });
+        await run.push();
+      } else if (dir === 'from') {
+        await run.pull();
+      } else {
+        if (!user.tdSyncToken) await run.pull(); // first sync: see what Todoist has before sending anything
+        await run.push();
+        await run.pull();
+      }
       const error = run.errors[0]?.slice(0, 500) ?? null;
       await db.update(users).set({ tdStatus: 'ok', tdLastSyncAt: clock.now(), tdLastError: error }).where(eq(users.id, userId));
       return { ran: true, applied: run.applied, ...(error && { error }) };

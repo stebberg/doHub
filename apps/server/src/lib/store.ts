@@ -51,8 +51,9 @@ export const dirty = sql`td_dirty + 1`;
 export async function rememberDeletes(db: DbOrTx, userId: number, kind: 'item' | 'project' | 'section' | 'note', todoistIds: (string | null)[]) {
   const tids = todoistIds.filter((x): x is string => !!x);
   if (!tids.length) return;
-  const [u] = await db.select({ status: users.tdStatus }).from(users).where(eq(users.id, userId));
-  if (!u || u.status === 'off') return;
+  const [u] = await db.select({ status: users.tdStatus, direction: users.tdDirection }).from(users).where(eq(users.id, userId));
+  // Nothing goes to Todoist when it's off, or when syncing only from Todoist.
+  if (!u || u.status === 'off' || u.direction === 'from') return;
   await db.insert(tdDeletes).values(tids.map((t) => ({
     userId, kind: kind === 'project' && t.startsWith('section:') ? 'section' : kind,
     todoistId: t.replace(/^section:/, ''),

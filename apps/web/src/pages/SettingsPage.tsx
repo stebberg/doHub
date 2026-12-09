@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { Integrations } from '@dohub/shared';
+import type { Integrations, TodoistDirection } from '@dohub/shared';
 import { api, errorKey, publicConfig } from '../lib/api';
 import { changed, toast } from '../lib/data';
 import { useSession } from '../lib/session';
@@ -32,8 +32,29 @@ function useAction() {
   return { busy, error, go };
 }
 
+const DIRECTIONS: { value: TodoistDirection; label: string; hint: string }[] = [
+  { value: 'both', label: 'Both ways', hint: 'Changes in doHub and in Todoist reach the other side.' },
+  { value: 'from', label: 'Only from Todoist', hint: 'Todoist → doHub. What you change in doHub stays in doHub.' },
+  { value: 'to', label: 'Only to Todoist', hint: 'doHub → Todoist. What changes in Todoist doesn\'t come here.' },
+];
+
+function DirectionPicker({ value, onChange, disabled }: { value: TodoistDirection; onChange: (v: TodoistDirection) => void; disabled?: boolean }) {
+  return (
+    <fieldset className="directions" disabled={disabled}>
+      <legend className="small muted">Sync direction</legend>
+      {DIRECTIONS.map((d) => (
+        <label key={d.value} className={`direction${value === d.value ? ' on' : ''}`}>
+          <input type="radio" name="td-direction" value={d.value} checked={value === d.value} onChange={() => onChange(d.value)} />
+          <span><strong>{d.label}</strong><span className="muted small">{d.hint}</span></span>
+        </label>
+      ))}
+    </fieldset>
+  );
+}
+
 function TodoistCard({ s, set }: { s: Integrations; set: (v: Integrations) => void }) {
   const [token, setToken] = useState('');
+  const [direction, setDirection] = useState<TodoistDirection>(s.todoist.direction);
   const a = useAction();
   const td = s.todoist;
   const connected = td.status !== 'off';
@@ -46,17 +67,24 @@ function TodoistCard({ s, set }: { s: Integrations; set: (v: Integrations) => vo
     <section className="card stack">
       <h2>Todoist</h2>
       <p className="muted small">
-        Two-way sync: projects are categories, sections are subcategories, tasks and subtasks are items, with due dates (and times),
-        repeats, descriptions and comments. Changes go both ways within a minute – right away while doHub is open.
+        Sync with Todoist: projects are categories, sections are subcategories, tasks and subtasks are items, with due dates (and times),
+        repeats, descriptions and comments. Changes arrive within a minute – right away while doHub is open – in the direction you choose.
         Custom fields, files on items, icons and colours stay in doHub.
       </p>
       {connected && td.status !== 'token' ? (
         <>
-          <p>{status[td.status] ?? td.status}{td.syncing && <span className="muted"> · syncing…</span>}</p>
+          <p>{status[td.status] ?? td.status}{td.direction !== 'both' && <span className="muted"> · {DIRECTIONS.find((d) => d.value === td.direction)?.label.toLowerCase()}</span>}{td.syncing && <span className="muted"> · syncing…</span>}</p>
           <p className="muted small">
             Last sync: {when(td.lastSyncAt)}{td.pending > 0 && ` · ${td.pending} change${td.pending === 1 ? '' : 's'} waiting to be sent`}
           </p>
           {td.lastError && <p className="error small">{td.lastError}</p>}
+          <DirectionPicker value={td.direction} disabled={a.busy} onChange={async (v) => {
+            const r = await a.go(() => api.patch<Integrations>('/integrations/todoist', { direction: v }));
+            if (r) { set(r); window.dispatchEvent(new Event('dohub:integrations')); }
+          }} />
+          {td.direction !== 'both' && (
+            <p className="muted small">Switching to both ways later catches up: changes made on the side that wasn't synced are sent then (deletions excepted).</p>
+          )}
           <div className="row wrap">
             <button className="btn secondary" disabled={a.busy} onClick={() => void a.go(async () => {
               const r = await api.post<{ applied: number }>('/integrations/todoist/sync?force=1');
@@ -75,12 +103,15 @@ function TodoistCard({ s, set }: { s: Integrations; set: (v: Integrations) => vo
         <>
           {td.status === 'token' && <p>{status.token}</p>}
           <p className="muted small">
-            Paste your API token from Todoist → Settings → Integrations → Developer. It is stored encrypted and only used for the sync.
-            The first sync links what already matches (same names), brings in the rest and sends what is only in doHub to Todoist.
+            Paste your API token from Todoist → Settings → Integrations → Developer. It is stored encrypted and only used for the sync.{' '}
+            {direction === 'both' && 'The first sync links what already matches (same names), brings in the rest and sends what is only in doHub to Todoist.'}
+            {direction === 'from' && 'The first sync links what already matches (same names) and brings in the rest. Nothing is sent to Todoist.'}
+            {direction === 'to' && 'The first sync links what already matches (same names) and sends what is only in doHub to Todoist. Nothing comes in.'}
           </p>
+          <DirectionPicker value={direction} onChange={setDirection} />
           <form className="row wrap" onSubmit={async (e) => {
             e.preventDefault();
-            const r = await a.go(() => api.post<Integrations>('/integrations/todoist', { token: token.trim() }));
+            const r = await a.go(() => api.post<Integrations>('/integrations/todoist', { token: token.trim(), direction }));
             if (r) { set(r); setToken(''); window.dispatchEvent(new Event('dohub:integrations')); }
           }}>
             <input className="grow" type="password" autoComplete="off" placeholder="Todoist API token" value={token} onChange={(e) => setToken(e.target.value)} />

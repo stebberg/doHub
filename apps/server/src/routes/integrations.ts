@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { timingSafeEqual } from 'node:crypto';
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { notifySchema, pushoverSchema, todoistConnectSchema, type Integrations } from '@dohub/shared';
+import { notifySchema, pushoverSchema, todoistConnectSchema, todoistSettingsSchema, type Integrations, type TodoistDirection } from '@dohub/shared';
 import type { AppContext } from '../app.js';
 import { categories, comments, items, tdDeletes, users } from '../db/schema.js';
 import { requireUser, type User } from '../lib/auth.js';
@@ -22,8 +22,8 @@ async function integrations(app: AppContext, userId: number): Promise<Integratio
   return {
     timezone: u!.timezone ?? DEFAULT_TZ,
     todoist: {
-      status: u!.tdStatus, lastSyncAt: u!.tdLastSyncAt?.toISOString() ?? null, lastError: u!.tdLastError,
-      pending: u!.tdStatus === 'off' ? 0 : await pendingCount(app.db, userId), syncing: syncing(u!),
+      status: u!.tdStatus, direction: u!.tdDirection as TodoistDirection, lastSyncAt: u!.tdLastSyncAt?.toISOString() ?? null, lastError: u!.tdLastError,
+      pending: u!.tdStatus === 'off' || u!.tdDirection === 'from' ? 0 : await pendingCount(app.db, userId), syncing: syncing(u!),
     },
     pushover: { configured: !!u!.poUser && !!u!.poToken, morning: u!.notifyMorning, due: u!.notifyDue, before: u!.notifyBefore },
   };
@@ -48,7 +48,7 @@ export async function integrationRoutes(app: FastifyInstance, ctx: AppContext) {
     config: { rateLimit: { max: 10, timeWindow: '1 hour', keyGenerator: (req) => String(req.user?.id ?? req.ip) } },
   }, async (req) => {
     const user = requireUser(req);
-    const { token } = todoistConnectSchema.parse(req.body);
+    const { token, direction } = todoistConnectSchema.parse(req.body);
     let inbox: string | undefined;
     try {
       const r = await todoistSync(fetcher, token, { sync_token: '*', resource_types: JSON.stringify(['user']) });
@@ -59,13 +59,25 @@ export async function integrationRoutes(app: FastifyInstance, ctx: AppContext) {
         kind === 'token' ? 'todoist_token' : kind === 'rate' ? 'todoist_rate_limited' : kind === 'unreachable' ? 'todoist_unreachable' : 'todoist_failed');
     }
     await db.update(users).set({
-      tdToken: seal(token), tdStatus: 'ok', tdSyncToken: null, tdInboxId: inbox ?? null, tdLastError: null, tdLockUntil: null,
+      tdToken: seal(token), tdStatus: 'ok', tdSyncToken: null, ...(direction && { tdDirection: direction }), tdInboxId: inbox ?? null, tdLastError: null, tdLockUntil: null,
     }).where(eq(users.id, user.id));
     // Everything here that isn't in Todoist yet goes there (open items only; done ones stay here).
     await db.update(categories).set({ tdDirty: sql`td_dirty + 1` }).where(and(eq(categories.userId, user.id), isNull(categories.todoistId)));
     await db.update(items).set({ tdDirty: sql`td_dirty + 1` }).where(and(eq(items.userId, user.id), isNull(items.todoistId), isNull(items.doneAt)));
     await db.update(comments).set({ tdDirty: sql`td_dirty + 1` }).where(and(eq(comments.userId, user.id), isNull(comments.todoistId)));
     kickSync(db, user.id, fetcher, 0);
+    return integrations(ctx, user.id);
+  });
+
+  /**
+   * Which way to sync. Switching on a direction that was off catches up: changes made here while only
+   * pulling are sent, Todoist's changes while only pushing come in (deletes made here meanwhile are not sent).
+   */
+  app.patch('/integrations/todoist', async (req) => {
+    const user = requireUser(req);
+    const { direction } = todoistSettingsSchema.parse(req.body);
+    await db.update(users).set({ tdDirection: direction }).where(eq(users.id, user.id));
+    if (user.tdStatus === 'ok' || user.tdStatus === 'error') kickSync(db, user.id, fetcher, 0);
     return integrations(ctx, user.id);
   });
 
@@ -149,6 +161,6 @@ export async function integrationRoutes(app: FastifyInstance, ctx: AppContext) {
   app.addHook('onResponse', async (req, reply) => {
     const u = req.user;
     if (!u || req.method === 'GET' || reply.statusCode >= 400 || req.url.startsWith('/api/integrations') || req.url.startsWith('/api/cron')) return;
-    if (u.tdStatus === 'ok' || u.tdStatus === 'error') kickSync(db, u.id, fetcher);
+    if ((u.tdStatus === 'ok' || u.tdStatus === 'error') && u.tdDirection !== 'from') kickSync(db, u.id, fetcher);
   });
 }

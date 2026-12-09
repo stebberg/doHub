@@ -183,7 +183,11 @@ export interface TreeNode {
 
 // ---- Integrations ----
 
-export const todoistConnectSchema = z.object({ token: z.string().trim().min(10).max(200) });
+/** both: two-way; from: only Todoist → doHub; to: only doHub → Todoist. */
+export const TODOIST_DIRECTIONS = ['both', 'from', 'to'] as const;
+export type TodoistDirection = (typeof TODOIST_DIRECTIONS)[number];
+export const todoistConnectSchema = z.object({ token: z.string().trim().min(10).max(200), direction: z.enum(TODOIST_DIRECTIONS).optional() });
+export const todoistSettingsSchema = z.object({ direction: z.enum(TODOIST_DIRECTIONS) });
 export const pushoverSchema = z.object({
   user: z.string().trim().regex(/^[A-Za-z0-9]{20,40}$/),
   token: z.string().trim().regex(/^[A-Za-z0-9]{20,40}$/),
@@ -202,6 +206,7 @@ export interface Integrations {
   todoist: {
     /** off | ok | error | token */
     status: string;
+    direction: TodoistDirection;
     lastSyncAt: string | null;
     lastError: string | null;
     /** Changes here not yet in Todoist. */

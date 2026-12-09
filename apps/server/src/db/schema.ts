@@ -23,6 +23,8 @@ export const users = mysqlTable('users', {
   tdInboxId: varchar('td_inbox_id', { length: 40 }),
   /** off | ok | error | token (Todoist refused the token). */
   tdStatus: varchar('td_status', { length: 20 }).notNull().default('off'),
+  /** both | from (Todoist → doHub only) | to (doHub → Todoist only). */
+  tdDirection: varchar('td_direction', { length: 4 }).notNull().default('both'),
   tdLastSyncAt: datetime('td_last_sync_at', { mode: 'date' }),
   tdLastError: varchar('td_last_error', { length: 500 }),
   /** One sync at a time per person, across server processes. */
