@@ -1,0 +1,134 @@
+name: Test & deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    services:
+      # Same database engine as Polar55 (MariaDB).
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: dohub_test
+          MARIADB_USER: dohub
+          MARIADB_PASSWORD: dohub
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Test database for the foapps accounts
+        run: mysql -h 127.0.0.1 -u root -proot -e "CREATE DATABASE dohub_foapps_test; GRANT ALL ON dohub_foapps_test.* TO 'dohub'@'%';"
+      - run: npm test
+        env:
+          TEST_DATABASE_URL: mysql://dohub:dohub@127.0.0.1:3306/dohub_test
+          TEST_FOAPPS_DATABASE_URL: mysql://dohub:dohub@127.0.0.1:3306/dohub_foapps_test
+      - run: npm run build
+        env:
+          GIT_SHA: ${{ github.sha }}
+      - name: Assemble release
+        run: |
+          mkdir -p release/apps/server release/apps/web
+          cp -r apps/server/dist apps/server/drizzle release/apps/server/
+          cp -r apps/web/dist release/apps/web/
+          echo '{ "name": "dohub", "private": true }' > release/package.json
+          # cPanel's Node.js app starts app.js in the app root.
+          echo "require('./apps/server/dist/index.cjs');" > release/app.js
+          echo "${GITHUB_SHA}" > release/VERSION
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          path: release
+          # Only passed from the build job to the deploy job in the same run; Actions storage is small.
+          retention-days: 3
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SSH_HOST: ${{ vars.SSH_HOST || 'cp01.polar55.com' }}
+      SSH_PORT: ${{ vars.SSH_PORT || '33' }}
+      SSH_USER: ${{ vars.SSH_USER || 'stebse' }}
+      DEPLOY_PATH: ${{ vars.DEPLOY_PATH || 'foapps/doHub' }}
+      APP_URL: ${{ vars.APP_URL || 'https://do.foapps.com' }}
+    steps:
+      - name: Check that deploy is configured
+        id: cfg
+        env:
+          HAS_KEY: ${{ secrets.POLAR55_SSH_KEY != '' || secrets.SSH_KEY != '' }}
+        run: |
+          [ "$HAS_KEY" = "true" ] || HAS_KEY=""
+
+          if [ -z "$HAS_KEY" ]; then
+            echo "::warning::Deploy skipped: add the repository secret POLAR55_SSH_KEY first."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/download-artifact@v8
+        if: steps.cfg.outputs.ok == 'true'
+        with:
+          name: release
+          path: release
+      - name: Set up SSH
+        if: steps.cfg.outputs.ok == 'true'
+        env:
+          SSH_KEY: ${{ secrets.POLAR55_SSH_KEY || secrets.SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then
+            printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" > ~/.ssh/known_hosts 2>/dev/null
+          fi
+      - name: Upload with rsync
+        if: steps.cfg.outputs.ok == 'true'
+        run: |
+          rsync -az --delete \
+            --exclude '.env' --exclude 'tmp/' --exclude 'node_modules' --exclude 'public/' \
+            --exclude '*.log' --exclude '.well-known/' --exclude '.htaccess' \
+            -e "ssh -i ~/.ssh/deploy -p $SSH_PORT" \
+            release/ "$SSH_USER@$SSH_HOST:$DEPLOY_PATH/"
+      - name: Restart app (Passenger)
+        if: steps.cfg.outputs.ok == 'true'
+        run: ssh -i ~/.ssh/deploy -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "mkdir -p $DEPLOY_PATH/tmp && touch $DEPLOY_PATH/tmp/restart.txt"
+      - name: Health check
+        if: steps.cfg.outputs.ok == 'true' && env.APP_URL != ''
+        run: |
+          for i in $(seq 1 20); do
+            # Asked from the server itself: the host's bot protection sometimes blocks GitHub's runners.
+            body=$(ssh -i ~/.ssh/deploy -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "curl -fsS '$APP_URL/api/health'" 2>/dev/null || true)
+            echo "$body"
+            if echo "$body" | grep -q "\"version\":\"$GITHUB_SHA\"" && echo "$body" | grep -q '"db":"ok"'; then
+              echo "Deployed $GITHUB_SHA"; exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::Health check failed"; exit 1
+      - name: Web app check
+        # The API can be healthy while the web app is not served.
+        if: steps.cfg.outputs.ok == 'true'
+        run: |
+          body=$(ssh -i ~/.ssh/deploy -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "curl -sS --max-time 10 '$APP_URL/'" 2>&1 || true)
+          case "$body" in *'<div id="root">'*) echo "Web app is served" ;; *) echo "::error::Web app not served at $APP_URL/"; printf '%s\n' "$body" | head -c 1000; exit 1 ;; esac
