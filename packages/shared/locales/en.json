@@ -1,1 +1,61 @@
-{}
+{
+  "app": {
+    "ok": "OK",
+    "cancel": "Cancel",
+    "close": "Close",
+    "delete": "Delete",
+    "name": "Name"
+  },
+  "nav": {
+    "add": "Add item",
+    "search": "Search",
+    "inbox": "Inbox",
+    "today": "Today",
+    "upcoming": "Upcoming",
+    "categories": "Categories",
+    "new_category": "New category",
+    "no_categories": "No categories yet – add one with +.",
+    "settings": "Settings",
+    "account": "foapps account",
+    "logout": "Log out"
+  },
+  "complete": {
+    "title": "Open subitems",
+    "ask_one": "There is {{count}} open subitem. Complete it too?",
+    "ask_other": "There are {{count}} open subitems. Complete them all?",
+    "all": "Complete all"
+  },
+  "item": {
+    "delete_q": "Delete “{{title}}”?",
+    "delete_with_subs_one": "Delete “{{title}}” and its subitem? This can't be undone.",
+    "delete_with_subs_other": "Delete “{{title}}” and its {{count}} subitems? This can't be undone."
+  },
+  "icon": {
+    "title": "Choose an icon",
+    "custom": "Or type any emoji",
+    "default": "No icon"
+  },
+  "errors": {
+    "generic": "Something went wrong. Please try again.",
+    "invalid_input": "That doesn't look right – check what you entered.",
+    "not_found": "It doesn't exist (any more).",
+    "unauthorized": "You're logged out. Reload the page to log in again.",
+    "forbidden": "You can't do that.",
+    "rate_limited": "Too many attempts – wait a little and try again.",
+    "too_large": "The file is too large.",
+    "into_itself": "It can't be moved into itself.",
+    "open_subitems": "There are open subitems.",
+    "todoist_token": "Todoist didn't accept the token. Copy it again from Todoist → Settings → Integrations → Developer.",
+    "todoist_rate_limited": "Todoist says too many requests. Try again in 15 minutes.",
+    "todoist_unreachable": "Couldn't reach Todoist. Try again later.",
+    "todoist_failed": "The import from Todoist failed.",
+    "session_blocked": "Couldn't check your login ({{status}} {{type}}).",
+    "login_loop": "Logging in didn't stick – your browser may be blocking cookies for foapps.com.",
+    "try_again": "Try again"
+  },
+  "due": {
+    "today": "Today",
+    "tomorrow": "Tomorrow",
+    "yesterday": "Yesterday"
+  }
+}

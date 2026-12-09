@@ -53,7 +53,7 @@ export async function categoryRoutes(app: FastifyInstance, { db }: AppContext) {
     const user = requireUser(req);
     const rows = await db.select().from(categories).where(eq(categories.userId, user.id)).orderBy(asc(categories.position), asc(categories.id));
     const counts = await db.select({ categoryId: items.categoryId, n: sql<number>`count(*)` }).from(items)
-      .where(and(eq(items.userId, user.id), isNull(items.doneAt))).groupBy(items.categoryId);
+      .where(and(eq(items.userId, user.id), isNull(items.doneAt), isNull(items.parentId))).groupBy(items.categoryId);
     const count = new Map(counts.map((c) => [c.categoryId, Number(c.n)]));
     const list: Category[] = rows.map((c) => ({
       id: c.id, parentId: c.parentId, name: c.name, icon: c.icon, color: c.color, position: c.position, openCount: count.get(c.id) ?? 0,

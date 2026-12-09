@@ -30,7 +30,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     try {
       res = await fetch('/api/me', { credentials: 'same-origin' });
     } catch {
-      // Offline: keep the cached user so the cached bookmarks stay usable.
+      // Offline: keep what we had.
     }
     if (res) {
       const type = res.headers.get('content-type') ?? '';

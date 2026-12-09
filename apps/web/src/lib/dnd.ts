@@ -1,7 +1,7 @@
 import type { DragEvent } from 'react';
 
 /** What is being dragged inside the app (HTML5 drag and drop; dataTransfer can't be read during dragover). */
-export type DragItem = { kind: 'link'; id: number } | { kind: 'folder'; id: number } | { kind: 'toolbar'; id: number };
+export type DragItem = { kind: 'item'; id: number } | { kind: 'category'; id: number };
 
 const MIME = 'application/x-dohub';
 let current: DragItem | null = null;
@@ -63,4 +63,13 @@ export const upperHalf = (e: DragEvent) => {
 export const leftHalf = (e: DragEvent) => {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
   return e.clientX < r.left + r.width / 2;
+};
+
+/** Where on a row the pointer is: top quarter = before, bottom quarter = after, the middle = into it. */
+export type Zone = 'before' | 'into' | 'after';
+export const zoneOf = (e: DragEvent, allowInto = true): Zone => {
+  const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+  const y = (e.clientY - r.top) / r.height;
+  if (!allowInto) return y < 0.5 ? 'before' : 'after';
+  return y < 0.28 ? 'before' : y > 0.72 ? 'after' : 'into';
 };

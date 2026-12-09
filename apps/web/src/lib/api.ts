@@ -20,7 +20,7 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   }
   const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
   if (res.status === 401) unauthorized();
-  if (!res.ok) throw new ApiError(res.status, data?.error ?? 'generic');
+  if (!res.ok) throw Object.assign(new ApiError(res.status, data?.error ?? 'generic'), data && typeof data === 'object' ? { ...data, code: data.error ?? 'generic' } : {});
   return data as T;
 }
 
@@ -37,4 +37,4 @@ export const errorKey = (e: unknown) => `errors.${e instanceof ApiError ? e.code
 
 /** Public settings (cached for the page's lifetime). */
 let configPromise: Promise<import('@dohub/shared').PublicConfig> | null = null;
-export const publicConfig = () => (configPromise ??= api.get<import('@dohub/shared').PublicConfig>('/config').catch(() => ({ foappsUrl: 'https://foapps.com' })));
+export const publicConfig = () => (configPromise ??= api.get<import('@dohub/shared').PublicConfig>('/config').catch(() => ({ foappsUrl: 'https://foapps.com', maxUploadBytes: 50 * 1024 * 1024 })));
