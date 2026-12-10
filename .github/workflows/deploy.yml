@@ -56,8 +56,8 @@ jobs:
         with:
           name: release
           path: release
-          # Only passed from the build job to the deploy job in the same run; Actions storage is small.
-          retention-days: 3
+          # Deleted by the cleanup job once used; at most a day otherwise (the shortest GitHub allows).
+          retention-days: 1
 
   deploy:
     needs: build
@@ -132,3 +132,21 @@ jobs:
         run: |
           body=$(ssh -i ~/.ssh/deploy -p "$SSH_PORT" "$SSH_USER@$SSH_HOST" "curl -sS --max-time 10 '$APP_URL/'" 2>&1 || true)
           case "$body" in *'<div id="root">'*) echo "Web app is served" ;; *) echo "::error::Web app not served at $APP_URL/"; printf '%s\n' "$body" | head -c 1000; exit 1 ;; esac
+
+  cleanup:
+    # Artifacts only carry files between the jobs in this run. GitHub keeps them at least a day, which
+    # fills the small Actions storage, so they are deleted as soon as the jobs that use them are done.
+    # On a failure they stay (for a re-run) and expire after a day.
+    needs: deploy
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Delete this run's artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id'); do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" && echo "Deleted artifact $id"
+          done
