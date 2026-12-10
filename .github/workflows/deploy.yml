@@ -52,12 +52,11 @@ jobs:
           # cPanel's Node.js app starts app.js in the app root.
           echo "require('./apps/server/dist/index.cjs');" > release/app.js
           echo "${GITHUB_SHA}" > release/VERSION
-      - uses: actions/upload-artifact@v7
+      - name: Hand the build to the next job (as a cache entry, which is not counted in the Actions storage)
+        uses: actions/cache/save@v4
         with:
-          name: release
           path: release
-          # Deleted by the cleanup job once used; at most a day otherwise (the shortest GitHub allows).
-          retention-days: 1
+          key: handoff-${{ github.run_id }}
 
   deploy:
     needs: build
@@ -84,11 +83,13 @@ jobs:
           else
             echo "ok=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/download-artifact@v8
+      - name: Get the build from the previous job
         if: steps.cfg.outputs.ok == 'true'
+        uses: actions/cache/restore@v4
         with:
-          name: release
           path: release
+          key: handoff-${{ github.run_id }}
+          fail-on-cache-miss: true
       - name: Set up SSH
         if: steps.cfg.outputs.ok == 'true'
         env:
@@ -134,19 +135,15 @@ jobs:
           case "$body" in *'<div id="root">'*) echo "Web app is served" ;; *) echo "::error::Web app not served at $APP_URL/"; printf '%s\n' "$body" | head -c 1000; exit 1 ;; esac
 
   cleanup:
-    # Artifacts only carry files between the jobs in this run. GitHub keeps them at least a day, which
-    # fills the small Actions storage, so they are deleted as soon as the jobs that use them are done.
-    # On a failure they stay (for a re-run) and expire after a day.
+    # The cache entry only carries the build to the next job; delete it once that job is done.
+    # On a failure it stays (for a re-run) and GitHub drops it after a week unused.
     needs: deploy
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
     runs-on: ubuntu-latest
     permissions:
       actions: write
     steps:
-      - name: Delete this run's artifacts
+      - name: Delete this run's cache entry
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id'); do
-            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" && echo "Deleted artifact $id"
-          done
+        run: gh cache delete "handoff-$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" || true
