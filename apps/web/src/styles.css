@@ -378,3 +378,17 @@ button.check.small { width: 16px; height: 16px; }
 .direction input { margin-top: 3px; }
 .direction > span { display: flex; flex-direction: column; }
 .directions:disabled .direction { opacity: .6; cursor: default; }
+
+/* App name = foapps app menu (foapps.com/switcher.js); the icon next to it goes to this app's start. */
+.brand-switch { display: inline-flex; align-items: center; gap: 2px; color: inherit; text-decoration: none !important;
+  border-radius: 7px; padding: 2px 4px 2px 6px; margin-left: -4px; cursor: pointer; white-space: nowrap; }
+.brand-switch:hover, .brand-switch[aria-expanded="true"] { background: color-mix(in srgb, currentColor 8%, transparent); }
+.brand-switch:focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
+.brand-switch .chev { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2.4;
+  stroke-linecap: round; stroke-linejoin: round; opacity: .4; transition: opacity .12s, transform .12s; }
+.brand-switch:hover .chev { opacity: .75; }
+.brand-switch[aria-expanded="true"] .chev { opacity: .75; transform: rotate(180deg); }
+.brand .brand-switch { gap: 0; }
+.brand .brand-switch .hub { margin-left: 0; }
+.brand .brand-switch .chev { margin-left: 3px; }
+a.brand-mark:hover { text-decoration: none; filter: brightness(1.08); }

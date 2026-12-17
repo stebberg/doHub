@@ -133,9 +133,14 @@ export function Sidebar({ onNavigate, onQuickAdd }: { onNavigate: () => void; on
   return (
     <nav className="sidebar">
       <div className="side-head">
-        <a className="brand" href="/inbox" onClick={(e) => { e.preventDefault(); nav('/inbox'); onNavigate(); }}>
-          <span className="brand-mark" aria-hidden="true"><Icon name="check" size={14} /></span>do<span className="hub">Hub</span>
-        </a>
+        {/* The icon goes to the inbox; the name opens the foapps app menu (foapps.com/switcher.js). */}
+        <span className="brand">
+          <a className="brand-mark" href="/inbox" aria-label="doHub" title="doHub"
+            onClick={(e) => { e.preventDefault(); nav('/inbox'); onNavigate(); }}><Icon name="check" size={14} /></a>
+          <a href="https://foapps.com/" className="brand-switch" data-foapps-switcher="" aria-haspopup="menu" title="Switch app">
+            do<span className="hub">Hub</span><svg className="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+          </a>
+        </span>
         <button className="who" title={me?.nickname} onClick={(e) => {
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
           openMenu(r.right, r.bottom + 4, [
