@@ -141,6 +141,7 @@ export function Sidebar({ onNavigate, onQuickAdd }: { onNavigate: () => void; on
           openMenu(r.right, r.bottom + 4, [
             { label: t('nav.settings'), onClick: () => { nav('/settings'); onNavigate(); } },
             { label: t('nav.account'), onClick: () => void publicConfig().then((c) => window.open(`${c.foappsUrl}/account`, '_blank')) },
+            { label: '🐞 Bug or idea…', onClick: () => openFeedback() },
             { separator: true, label: '' },
             { label: t('nav.logout'), onClick: () => void logout() },
           ], true);
@@ -178,4 +179,11 @@ export function Sidebar({ onNavigate, onQuickAdd }: { onNavigate: () => void; on
       </ul>
     </nav>
   );
+}
+
+/** The foapps quick form for a bug or idea (foapps.com/feedback.js in index.html); without it, the foapps page. */
+function openFeedback() {
+  const fb = (window as unknown as { foappsFeedback?: { open(): void } }).foappsFeedback;
+  if (fb) fb.open();
+  else void publicConfig().then((c) => window.open(`${c.foappsUrl}/feedback?new=1`, '_blank'));
 }
