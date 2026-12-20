@@ -2,14 +2,23 @@ import type { FastifyRequest } from 'fastify';
 import { eq } from 'drizzle-orm';
 import type { Db } from '../db/client.js';
 import { users } from '../db/schema.js';
-import { FOAPPS_COOKIE, type Account, type Foapps } from './foappsAuth.js';
-import { unauthorized } from './errors.js';
+import { FOAPPS_COOKIE, NO_ACCESS, canUse, type Account, type Foapps } from './foappsAuth.js';
+import { ApiError, unauthorized } from './errors.js';
 
 export type User = typeof users.$inferSelect;
 
 declare module 'fastify' {
-  interface FastifyRequest { user: User | null }
+  interface FastifyRequest {
+    user: User | null;
+    /** Logged in on foapps.com, but may not use this app (foapps.com/admin gives the right). */
+    noAccess: boolean;
+  }
 }
+
+/** This app's key in the rights set on foapps.com. */
+export const APP_KEY = 'do';
+
+export const noAccess = () => new ApiError(403, NO_ACCESS);
 
 /** This app's user for a foapps account, created on the first visit. Email, nickname and language follow the account. */
 export async function userForAccount(db: Db, account: Account): Promise<User> {
@@ -28,11 +37,13 @@ export async function userForAccount(db: Db, account: Account): Promise<User> {
 export async function loadUser(db: Db, foapps: Foapps, request: FastifyRequest): Promise<User | null> {
   const account = await foapps.accountForToken(request.cookies[FOAPPS_COOKIE]);
   if (!account) return null;
+  if (!canUse(account, APP_KEY)) { request.noAccess = true; return null; }
   const user = await userForAccount(db, account);
   return user.blocked ? null : user;
 }
 
 export function requireUser(request: FastifyRequest): User {
+  if (request.noAccess) throw noAccess();
   if (!request.user) throw unauthorized();
   return request.user;
 }

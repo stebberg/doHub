@@ -37,6 +37,8 @@ export async function buildApp(ctx: AppContext, opts: { webDist?: string; logger
   app.addHook('onClose', async () => { cancelKicks(); });
 
   app.decorateRequest('user', null);
+
+  app.decorateRequest('noAccess', false);
   app.addHook('onRequest', async (request) => {
     if (!request.url.startsWith('/api/')) return;
     // Changes must come from our own pages (cookies are SameSite=Lax, this closes the rest).

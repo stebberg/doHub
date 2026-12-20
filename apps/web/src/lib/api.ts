@@ -20,6 +20,8 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   }
   const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
   if (res.status === 401) unauthorized();
+  // Logged in, but this account may not use the app: foapps.com explains (and an admin can give the right).
+  if (res.status === 403 && data?.error === 'no_access') void publicConfig().then((c) => window.location.replace(`${c.foappsUrl}/no-access?app=do`));
   if (!res.ok) throw Object.assign(new ApiError(res.status, data?.error ?? 'generic'), data && typeof data === 'object' ? { ...data, code: data.error ?? 'generic' } : {});
   return data as T;
 }

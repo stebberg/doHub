@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { updateMeSchema, type Me } from '@dohub/shared';
 import type { AppContext } from '../app.js';
 import { users } from '../db/schema.js';
-import { requireUser, type User } from '../lib/auth.js';
+import { requireUser, type User, noAccess } from '../lib/auth.js';
 import { isTimeZone } from '../lib/time.js';
 
 export function toMe(user: User): Me {
@@ -14,7 +14,10 @@ export function toMe(user: User): Me {
 
 /** doHub settings. Name, email and login belong to the foapps account (foapps.com/account). */
 export async function meRoutes(app: FastifyInstance, { db }: AppContext) {
-  app.get('/me', async (req) => ({ me: req.user ? toMe(req.user) : null }));
+  app.get('/me', async (req) => {
+    if (req.noAccess) throw noAccess();
+    return { me: req.user ? toMe(req.user) : null };
+  });
 
   app.patch('/me', async (req) => {
     const user = requireUser(req);

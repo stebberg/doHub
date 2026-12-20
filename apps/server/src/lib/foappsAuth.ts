@@ -16,6 +16,8 @@ export interface Account {
   nickname: string;
   locale: string;
   isAdmin: boolean;
+  /** The apps (subdomain keys: link, market …) the account's groups may use; see canUse (admins may use all). */
+  apps: string[];
 }
 
 export interface Foapps {
@@ -23,6 +25,8 @@ export interface Foapps {
   accountForToken(token: string | undefined): Promise<Account | null>;
   /** Looks an account up by its public name (e.g. to share with someone who never opened this app). */
   accountByNickname(nickname: string): Promise<Account | null>;
+  /** The apps an account's groups may use (for requests made with an app's own API token instead of the cookie). */
+  appsFor(accountId: number): Promise<string[]>;
   /** Forget cached answers (tests). */
   clearCache(): void;
   close(): Promise<void>;
@@ -38,8 +42,18 @@ export function connectFoapps(opts: { databaseUrl: string; foappsUrl: string; to
   const cache = new Map<string, { account: Account | null; at: number }>();
   const touched = new Map<string, number>();
 
+  /** The apps of the default group (every account) and of the account's own groups (set on foapps.com/admin). */
+  const appsOf = async (userId: number): Promise<string[]> => {
+    const [rows] = await pool.query<mysql.RowDataPacket[]>(
+      `SELECT DISTINCT ga.app FROM access_group_apps ga
+         JOIN access_groups g ON g.id = ga.group_id
+         LEFT JOIN access_group_members m ON m.group_id = g.id AND m.user_id = ?
+        WHERE g.system_key = 'default' OR m.user_id IS NOT NULL`, [userId]);
+    return rows.map((r) => String(r.app));
+  };
+
   const toAccount = (r: Record<string, unknown>): Account => ({
-    id: Number(r.id), email: String(r.email), nickname: String(r.nickname), locale: String(r.locale), isAdmin: !!r.is_admin,
+    id: Number(r.id), email: String(r.email), nickname: String(r.nickname), locale: String(r.locale), isAdmin: !!r.is_admin, apps: [],
   });
 
   /** Tell foapps.com the session is in use (at most once an hour per session; failures don't matter). */
@@ -70,6 +84,7 @@ export function connectFoapps(opts: { databaseUrl: string; foappsUrl: string; to
           WHERE s.id = ? AND s.expires_at > UTC_TIMESTAMP() AND u.blocked = 0 AND u.email_verified_at IS NOT NULL
           LIMIT 1`, [id]);
       const account = rows[0] ? toAccount(rows[0]) : null;
+      if (account && !account.isAdmin) account.apps = await appsOf(account.id);
       if (cache.size > 5000) cache.clear();
       cache.set(id, { account, at: Date.now() });
       if (account) touch(token, id);
@@ -81,7 +96,14 @@ export function connectFoapps(opts: { databaseUrl: string; foappsUrl: string; to
         [nickname]);
       return rows[0] ? toAccount(rows[0]) : null;
     },
+    appsFor: (accountId) => appsOf(accountId),
     clearCache: () => cache.clear(),
     close: () => pool.end(),
   };
 }
+
+/** May this account use the app (its subdomain key)? Admins may use every app; others get rights through groups. */
+export const canUse = (account: Account, app: string) => account.isAdmin || account.apps.includes(app);
+
+/** The error code an app answers with (403) when the account may not use it; its web page then shows foapps.com/no-access. */
+export const NO_ACCESS = 'no_access';

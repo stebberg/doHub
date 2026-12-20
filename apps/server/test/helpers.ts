@@ -16,12 +16,25 @@ const FOAPPS_TABLES = [
   `CREATE TABLE sessions (id varchar(64) PRIMARY KEY, user_id int NOT NULL, expires_at datetime NOT NULL) DEFAULT CHARSET=utf8mb4`,
 ];
 
+/** Who may use which app (foapps.com/admin): groups, their apps, their members. */
+const ACCESS_TABLES = [
+  `CREATE TABLE access_groups (id int AUTO_INCREMENT PRIMARY KEY, name varchar(60) NOT NULL, system_key varchar(40) UNIQUE) DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE access_group_apps (group_id int NOT NULL, app varchar(20) NOT NULL, PRIMARY KEY (group_id, app)) DEFAULT CHARSET=utf8mb4`,
+  `CREATE TABLE access_group_members (group_id int NOT NULL, user_id int NOT NULL, PRIMARY KEY (group_id, user_id)) DEFAULT CHARSET=utf8mb4`,
+];
+const APP_KEYS = ['market', 'check', 'link', 'do', 'dm', 'stash', 'crew', 'range'];
+
 /** foapps.com in tests: accounts and sessions are written straight into its database. */
 export async function setupFoapps() {
   const pool = mysql.createPool({ uri: process.env.FOAPPS_DATABASE_URL!, connectionLimit: 2, timezone: 'Z' });
+  for (const t of ['access_group_members', 'access_group_apps', 'access_groups']) await pool.query(`DROP TABLE IF EXISTS ${t}`);
   await pool.query('DROP TABLE IF EXISTS sessions');
   await pool.query('DROP TABLE IF EXISTS users');
   for (const t of FOAPPS_TABLES) await pool.query(t);
+  for (const t of ACCESS_TABLES) await pool.query(t);
+  // Everyone may use every app in tests, unless a test takes it away (denyApps).
+  await pool.query("INSERT INTO access_groups (id, name, system_key) VALUES (1, 'Default user', 'default')");
+  await pool.query(`INSERT INTO access_group_apps (group_id, app) VALUES ${APP_KEYS.map((k) => `(1, '${k}')`).join(', ')}`);
   const foapps = connectFoapps({ databaseUrl: process.env.FOAPPS_DATABASE_URL!, foappsUrl: 'http://foapps.invalid', touch: false });
   return {
     foapps, pool,
@@ -35,6 +48,19 @@ export async function setupFoapps() {
         [createHash('sha256').update(token).digest('hex'), row.id, new Date(Date.now() + 86400_000)]);
       foapps.clearCache();
       return token;
+    },
+    /** Takes these apps from the default group (so only admins and members of other groups may use them). */
+    async denyApps(apps: string[]) {
+      await pool.query('DELETE FROM access_group_apps WHERE group_id = 1 AND app IN (?)', [apps]);
+      foapps.clearCache();
+    },
+    /** Gives one account an app through a group of its own. */
+    async grantApp(email: string, app: string) {
+      const [[u]] = await pool.query<any[]>('SELECT id FROM users WHERE email = ?', [email.toLowerCase()]);
+      const [res] = await pool.query<any>('INSERT INTO access_groups (name) VALUES (?)', [`g-${u.id}-${app}`]);
+      await pool.query('INSERT INTO access_group_apps (group_id, app) VALUES (?, ?)', [res.insertId, app]);
+      await pool.query('INSERT INTO access_group_members (group_id, user_id) VALUES (?, ?)', [res.insertId, u.id]);
+      foapps.clearCache();
     },
     close: async () => { await foapps.close(); await pool.end(); },
   };
