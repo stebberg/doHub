@@ -1,0 +1,144 @@
+# The doHub Windows app (client/). Built for a version tag win-v1.2.3, or by hand (Actions > Windows app > Run
+# workflow), and put on foapps.com/dohub (the app updates itself from there). The older zips there are removed.
+name: Windows app
+
+on:
+  push:
+    tags: ['win-v*']
+    branches: [main]
+    paths: ['client/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+jobs:
+  smoke:
+    # The core (Jira links, Jira's API against a fake server) on every change.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet run --project client/DoHub.SmokeTest -c Release
+
+  build:
+    needs: smoke
+    if: startsWith(github.ref, 'refs/tags/win-v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    strategy:
+      matrix:
+        rid: [win-x64, win-arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Version (from the tag win-v1.2.3; by hand 0.0.<run>)
+        id: ver
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/win-v* ]]; then v="${GITHUB_REF#refs/tags/win-v}"; else v="0.0.${GITHUB_RUN_NUMBER}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Publish one self-contained doHub.exe (.NET included)
+        run: dotnet publish client/DoHub.Tray/DoHub.Tray.csproj -c Release -r ${{ matrix.rid }} -p:Version=${{ steps.ver.outputs.version }} -o publish
+
+      - name: Zip
+        shell: pwsh
+        run: |
+          @"
+          doHub for Windows ${{ steps.ver.outputs.version }} (${{ matrix.rid }})
+
+          Unzip into a folder where it can stay (e.g. C:\Tools\doHub) and start doHub.exe - nothing else to install.
+          It shows a code and opens do.foapps.com/pair: sign in there and choose Sign in.
+          doHub then sits next to the clock. Right-click it for Jira settings.
+
+          https://do.foapps.com
+          "@ | Out-File -Encoding utf8 publish/README.txt
+          Get-ChildItem publish
+          Compress-Archive -Path publish/doHub.exe, publish/README.txt -DestinationPath doHub-${{ steps.ver.outputs.version }}-${{ matrix.rid }}.zip
+          New-Item -ItemType Directory dist | Out-Null
+          Move-Item doHub-*.zip dist/
+
+      - name: Hand the zip to the next job (as a cache entry, which is not counted in the Actions storage)
+        uses: actions/cache/save@v4
+        with:
+          path: dist
+          key: win-${{ github.run_id }}-${{ matrix.rid }}
+          enableCrossOsArchive: true
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency:
+      group: publish-windows-app
+      cancel-in-progress: false
+    env:
+      SSH_HOST: ${{ vars.SSH_HOST || 'cp01.polar55.com' }}
+      SSH_PORT: ${{ vars.SSH_PORT || '33' }}
+      SSH_USER: ${{ vars.SSH_USER || 'stebse' }}
+      # Next to foapps.com's app; foapps.com serves its downloads/ at foapps.com/dohub.
+      DATA_PATH: foapps/dohub-data
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          path: dist
+          key: win-${{ github.run_id }}-win-x64
+          fail-on-cache-miss: true
+          enableCrossOsArchive: true
+      - run: mv dist x64
+      - uses: actions/cache/restore@v4
+        with:
+          path: dist
+          key: win-${{ github.run_id }}-win-arm64
+          fail-on-cache-miss: true
+          enableCrossOsArchive: true
+      - name: latest.json
+        run: |
+          mv x64/*.zip dist/
+          cd dist
+          x=$(ls *win-x64.zip); a=$(ls *win-arm64.zip)
+          v=${x#doHub-}; v=${v%-win-x64.zip}
+          entry() { printf '{"name":"%s","label":"%s","size":%s,"sha256":"%s"}' "$1" "$2" "$(stat -c %s "$1")" "$(sha256sum "$1" | cut -d' ' -f1)"; }
+          printf '{"version":"%s","date":"%s","commit":"%s","files":[%s,%s]}\n' "$v" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$GITHUB_SHA" \
+            "$(entry "$x" 'Windows (64-bit)')" "$(entry "$a" 'Windows on ARM')" > latest.json
+          cat latest.json
+      - name: SSH
+        env:
+          SSH_KEY: ${{ secrets.POLAR55_SSH_KEY || secrets.SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy && chmod 600 ~/.ssh/deploy
+          if [ -n "$SSH_KNOWN_HOSTS" ]; then printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else for i in 1 2 3 4 5; do ssh-keyscan -p "$SSH_PORT" "$SSH_HOST" > ~/.ssh/known_hosts 2>/dev/null && [ -s ~/.ssh/known_hosts ] && break; sleep 10; done; fi
+      - name: Upload (zips, then latest.json, then remove older zips)
+        run: |
+          S="ssh -i $HOME/.ssh/deploy -p $SSH_PORT"
+          $S "$SSH_USER@$SSH_HOST" "mkdir -p '$DATA_PATH/downloads'"
+          rsync -az --delay-updates -e "$S" dist/*.zip "$SSH_USER@$SSH_HOST:$DATA_PATH/downloads/"
+          rsync -az -e "$S" dist/latest.json "$SSH_USER@$SSH_HOST:$DATA_PATH/downloads/"
+          keep=$(cd dist && ls *.zip | tr '\n' ' ')
+          $S "$SSH_USER@$SSH_HOST" bash -s -- "$DATA_PATH/downloads" "$keep" <<'REMOTE'
+          set -e
+          cd "$1"
+          for f in *.zip; do [ -e "$f" ] || continue; case " $2 " in *" $f "*) ;; *) echo "removing $f"; rm -f -- "$f";; esac; done
+          ls -la
+          REMOTE
+          curl -fsS --max-time 20 https://foapps.com/api/downloads/dohub; echo
+      - name: Remove the key
+        if: always()
+        run: rm -f ~/.ssh/deploy
+
+  cleanup:
+    needs: publish
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache delete "win-$GITHUB_RUN_ID-win-x64" -R "$GITHUB_REPOSITORY" || true
+          gh cache delete "win-$GITHUB_RUN_ID-win-arm64" -R "$GITHUB_REPOSITORY" || true

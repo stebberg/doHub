@@ -7,3 +7,5 @@ data/
 *.log
 .DS_Store
 .claude/settings.local.json
+client/**/bin/
+client/**/obj/
