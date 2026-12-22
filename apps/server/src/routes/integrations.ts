@@ -152,7 +152,9 @@ export async function integrationRoutes(app: FastifyInstance, ctx: AppContext) {
       if (r.ran) out.synced++;
       if ('error' in r && r.error) out.errors++;
     }
-    const withPush = await db.select().from(users).where(and(sql`${users.poUser} IS NOT NULL`, eq(users.blocked, false)));
+    // With the foapps app, anyone may have a phone to notify (foapps.com knows); else only those with Pushover.
+    const withPush = await db.select().from(users)
+      .where(config.hubSecret ? eq(users.blocked, false) : and(sql`${users.poUser} IS NOT NULL`, eq(users.blocked, false)));
     for (const u of withPush) out.notified += await notifyUser(db, u, fetcher, clock.now()).catch(() => 0);
     return out;
   });

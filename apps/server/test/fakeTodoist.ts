@@ -16,6 +16,8 @@ export class FakeTodoist {
   notes = new Map<string, Obj>();
   commandsSeen: { type: string; args: any }[] = [];
   pushover: { title: string; message: string; url?: string }[] = [];
+  /** Asked of foapps.com for the foapps iPhone app. */
+  app: { accountId: number; hub: string; title: string; body: string; path: string; collapseId?: string }[] = [];
   fail: 'none' | 'down' = 'none';
 
   constructor() {
@@ -46,6 +48,10 @@ export class FakeTodoist {
   fetch = async (url: string, init: RequestInit): Promise<Response> => {
     if (this.fail === 'down') throw new Error('network down');
     const form = new URLSearchParams(String(init.body ?? ''));
+    if (url.endsWith('/api/hub/push')) {
+      this.app.push(JSON.parse(String(init.body)));
+      return Response.json({ sent: 1 });
+    }
     if (url.startsWith('https://api.pushover.net/')) {
       if (url.endsWith('/messages.json')) this.pushover.push({ title: form.get('title')!, message: form.get('message')!, url: form.get('url') ?? undefined });
       return Response.json({ status: 1 });

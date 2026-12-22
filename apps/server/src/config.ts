@@ -21,6 +21,8 @@ export const config = {
   trustProxyHops: Number(process.env.TRUST_PROXY_HOPS ?? 1),
   cookieSecret: env('COOKIE_SECRET', isProd ? undefined : 'dev-only-cookie-secret-change-me-0123456789'),
   cronSecret: process.env.CRON_SECRET ?? '',
+  /** Shared with foapps.com: asks it to send notifications to the foapps iPhone app. */
+  hubSecret: process.env.HUB_SECRET ?? '',
   version: process.env.GIT_SHA ?? (globalThis as { __GIT_SHA__?: string }).__GIT_SHA__ ?? 'dev',
   /** Uploaded files live outside the app folder so deploys never touch them: ~/foapps/dohub-data/files. */
   dataDir: process.env.DATA_DIR ?? defaultDataDir(),

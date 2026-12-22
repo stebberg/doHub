@@ -1,3 +1,4 @@
+import { config } from '../src/config.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { setup, loggedIn } from './helpers.js';
@@ -262,7 +263,16 @@ describe('cron and Pushover', () => {
     await c.post('/api/items', { title: 'Overdue thing', dueDate: '2026-12-01' });
 
     const tick = () => ctx.app.inject({ method: 'POST', url: '/api/cron/tick', headers: { 'x-cron-secret': 'test-cron-secret' } });
-    expect((await tick()).statusCode).toBe(200);
+    config.hubSecret = 'hub-secret-for-tests';
+    try {
+      expect((await tick()).statusCode).toBe(200);
+    } finally {
+      config.hubSecret = '';
+    }
+    // The foapps iPhone app gets the same, through foapps.com.
+    expect(td.app.map((n) => n.title)).toEqual(expect.arrayContaining(['Standup', expect.stringMatching(/^Today: 3 items/)]));
+    expect(td.app.find((n) => n.title === 'Standup')).toMatchObject({ hub: 'do', path: expect.stringMatching(/^\/i\/\d+$/), collapseId: expect.stringMatching(/^item-/) });
+    expect(td.app.find((n) => n.title.startsWith('Today'))).toMatchObject({ path: '/today', collapseId: 'morning' });
     const titles = td.pushover.map((m) => m.title);
     expect(titles).toContain('Standup');
     expect(titles).not.toContain('Later today');

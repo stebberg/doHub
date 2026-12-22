@@ -133,24 +133,29 @@ function PushoverCard({ s, set }: { s: Integrations; set: (v: Integrations) => v
   const save = (patch: Record<string, unknown>) => a.go(async () => set(await api.patch<Integrations>('/integrations/notify', patch)));
   return (
     <section className="card stack">
-      <h2>Notifications (Pushover)</h2>
+      <h2>Notifications</h2>
+      <p className="muted small">
+        Sent to the foapps app on your iPhone (allow notifications there), and with Pushover if you set it up below.
+        Times are in {s.timezone}.
+      </p>
+      <label className="row wrap">
+        <input type="checkbox" checked={!!po.morning} onChange={(e) => { const v = e.target.checked ? morning || '07:30' : null; setMorning(v ?? ''); void save({ morning: v }); }} />
+        <span>A summary of the day at</span>
+        <input type="time" value={morning} disabled={!po.morning} onChange={(e) => setMorning(e.target.value)}
+          onBlur={() => { if (po.morning && morning && morning !== po.morning) void save({ morning }); }} />
+      </label>
+      <label className="row wrap">
+        <input type="checkbox" checked={po.due} onChange={(e) => void save({ due: e.target.checked })} />
+        <span>A reminder when an item with a time is due,</span>
+        <select value={po.before} disabled={!po.due} onChange={(e) => void save({ before: Number(e.target.value) })}>
+          {[[0, 'at the time'], [5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before']]
+            .map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+        </select>
+      </label>
+      <h3>Pushover</h3>
       {po.configured ? (
         <>
-          <p><span className="success">Pushover is set up.</span> <span className="muted small">Times are in {s.timezone}.</span></p>
-          <label className="row wrap">
-            <input type="checkbox" checked={!!po.morning} onChange={(e) => { const v = e.target.checked ? morning || '07:30' : null; setMorning(v ?? ''); void save({ morning: v }); }} />
-            <span>A summary of the day at</span>
-            <input type="time" value={morning} disabled={!po.morning} onChange={(e) => setMorning(e.target.value)}
-              onBlur={() => { if (po.morning && morning && morning !== po.morning) void save({ morning }); }} />
-          </label>
-          <label className="row wrap">
-            <input type="checkbox" checked={po.due} onChange={(e) => void save({ due: e.target.checked })} />
-            <span>A reminder when an item with a time is due,</span>
-            <select value={po.before} disabled={!po.due} onChange={(e) => void save({ before: Number(e.target.value) })}>
-              {[[0, 'at the time'], [5, '5 minutes before'], [10, '10 minutes before'], [15, '15 minutes before'], [30, '30 minutes before'], [60, '1 hour before']]
-                .map(([v, l]) => <option key={v} value={v}>{l}</option>)}
-            </select>
-          </label>
+          <p><span className="success">Pushover is set up.</span></p>
           <div className="row wrap">
             <button className="btn secondary" disabled={a.busy} onClick={() => void a.go(async () => { await api.post('/integrations/pushover/test'); toast('Sent – check your phone'); })}>Send a test</button>
             <button className="btn danger" disabled={a.busy} onClick={async () => { const r = await a.go(() => api.del<Integrations>('/integrations/pushover')); if (r) set(r); }}>Remove keys</button>
@@ -159,7 +164,7 @@ function PushoverCard({ s, set }: { s: Integrations; set: (v: Integrations) => v
       ) : (
         <>
           <p className="muted small">
-            Get notifications on your phone with the Pushover app. On pushover.net, copy <strong>your user key</strong>, and
+            For notifications on a phone without the foapps app. On pushover.net, copy <strong>your user key</strong>, and
             create an application (name it doHub) to get its <strong>API token</strong>. Both are stored encrypted.
           </p>
           <form className="stack" onSubmit={async (e) => {
