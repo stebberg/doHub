@@ -121,6 +121,12 @@ describe('items', () => {
     expect(today[1].path).toBe('Inbox');
     const up = (await a.get('/api/items/dated?view=upcoming&today=2026-12-09')).body.items;
     expect(up.map((i: any) => i.title)).toEqual(['Later thing']);
+    const sum = (await a.get('/api/today?today=2026-12-09')).body;
+    expect(sum).toMatchObject({ count: 2, summary: '2 tasks due, 1 overdue', path: '/today' });
+    expect(sum.items.map((i: any) => i.title)).toEqual(['Overdue thing', 'Today thing']);
+    expect(sum.items[0].detail).toMatch(/^Overdue · /);
+    expect(sum.items[1].path).toMatch(/^\/i\/\d+$/);
+    expect((await b.get('/api/today?today=2026-12-09')).body).toMatchObject({ count: 0, summary: 'Nothing due today', items: [] });
     const hits = (await a.get('/api/items/search?q=thing%20later')).body.items;
     expect(hits.map((i: any) => i.title)).toEqual(['Later thing']);
     expect((await b.get('/api/items/search?q=thing')).body.items).toEqual([]);

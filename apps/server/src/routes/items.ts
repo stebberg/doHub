@@ -10,6 +10,7 @@ import { categories, categoryFields, files, itemValues, items } from '../db/sche
 import { requireUser } from '../lib/auth.js';
 import { ApiError, badInput, notFound } from '../lib/errors.js';
 import { clock } from '../lib/clock.js';
+import { DEFAULT_TZ, localParts } from '../lib/time.js';
 import { commentsFor, deleteItems, dirty, placeBefore, siblingsOf, subtreeIds, toFileInfo, toRows } from '../lib/store.js';
 import { categoryChain, ownCategory, toField } from './categories.js';
 
@@ -99,6 +100,32 @@ export async function itemRoutes(app: FastifyInstance, { db }: AppContext) {
       .where(and(eq(items.userId, user.id), isNull(items.doneAt), isNotNull(items.dueDate), when))
       .orderBy(asc(items.dueDate), sql`${items.dueTime} is null`, asc(items.dueTime), asc(items.position), asc(items.id)).limit(1000);
     return { items: await withPaths(db, user.id, rows) };
+  });
+
+  /** The foapps app's Today and widgets: open items due today or earlier (the person's own day), the first few. */
+  app.get<{ Querystring: { today?: string } }>('/today', async (req) => {
+    const user = requireUser(req);
+    const q = req.query.today;
+    const today = q && /^\d{4}-\d{2}-\d{2}$/.test(q) ? q : localParts(clock.now(), user.timezone ?? DEFAULT_TZ).date;
+    const due = and(eq(items.userId, user.id), isNull(items.doneAt), isNotNull(items.dueDate), lte(items.dueDate, today));
+    const [counts] = await db.select({
+      n: sql<number>`count(*)`,
+      overdue: sql<number>`coalesce(sum(${items.dueDate} < ${today}), 0)`,
+    }).from(items).where(due);
+    const rows = await db.select().from(items).where(due)
+      .orderBy(asc(items.dueDate), sql`${items.dueTime} is null`, asc(items.dueTime), asc(items.position), asc(items.id)).limit(3);
+    const count = Number(counts?.n ?? 0);
+    const overdue = Number(counts?.overdue ?? 0);
+    return {
+      count,
+      summary: count === 0 ? 'Nothing due today' : `${count} task${count === 1 ? '' : 's'} due${overdue ? `, ${overdue} overdue` : ''}`,
+      path: '/today',
+      items: rows.map((i) => ({
+        title: i.title,
+        detail: i.dueDate! < today ? `Overdue · ${i.dueDate}` : i.dueTime ? `Today ${i.dueTime}` : 'Today',
+        path: `/i/${i.id}`,
+      })),
+    };
   });
 
   app.get<{ Querystring: { q?: string; done?: string } }>('/items/search', async (req) => {
