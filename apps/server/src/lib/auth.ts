@@ -1,7 +1,8 @@
 import type { FastifyRequest } from 'fastify';
 import { eq } from 'drizzle-orm';
+import { createHash } from 'node:crypto';
 import type { Db } from '../db/client.js';
-import { users } from '../db/schema.js';
+import { devices, users } from '../db/schema.js';
 import { FOAPPS_COOKIE, NO_ACCESS, canUse, type Account, type Foapps } from './foappsAuth.js';
 import { ApiError, unauthorized } from './errors.js';
 
@@ -12,6 +13,8 @@ declare module 'fastify' {
     user: User | null;
     /** Logged in on foapps.com, but may not use this app (foapps.com/admin gives the right). */
     noAccess: boolean;
+    /** Set when the request came from the Windows app with its device token. */
+    deviceId: string | null;
   }
 }
 
@@ -34,7 +37,32 @@ export async function userForAccount(db: Db, account: Account): Promise<User> {
   return user!;
 }
 
+/** Device tokens of the Windows app start with this. */
+export const DEVICE_TOKEN_PREFIX = 'dod_';
+export const tokenHash = (token: string) => createHash('sha256').update(token).digest('hex');
+const SEEN_EVERY_MS = 10 * 60_000;
+
+/** The user behind the Windows app's `Authorization: Bearer dod_…`, with the same account checks as the cookie. */
+async function deviceUser(db: Db, foapps: Foapps, request: FastifyRequest, token: string): Promise<User | null> {
+  if (token.length > 200) return null;
+  const [device] = await db.select().from(devices).where(eq(devices.tokenHash, tokenHash(token)));
+  if (!device) return null;
+  const [user] = await db.select().from(users).where(eq(users.id, device.userId));
+  if (!user) return null;
+  const account = await foapps.accountById(user.accountId);
+  if (!account) return null;
+  if (!canUse(account, APP_KEY)) { request.noAccess = true; return null; }
+  request.deviceId = device.id;
+  const version = String(request.headers['x-dohub-app'] ?? '').slice(0, 40) || device.appVersion;
+  if (!device.lastSeenAt || Date.now() - device.lastSeenAt.getTime() > SEEN_EVERY_MS || version !== device.appVersion) {
+    await db.update(devices).set({ lastSeenAt: new Date(), appVersion: version }).where(eq(devices.id, device.id));
+  }
+  return user.blocked ? null : userForAccount(db, account);
+}
+
 export async function loadUser(db: Db, foapps: Foapps, request: FastifyRequest): Promise<User | null> {
+  const bearer = /^Bearer (\S+)$/.exec(request.headers.authorization ?? '')?.[1];
+  if (bearer?.startsWith(DEVICE_TOKEN_PREFIX)) return deviceUser(db, foapps, request, bearer);
   const account = await foapps.accountForToken(request.cookies[FOAPPS_COOKIE]);
   if (!account) return null;
   if (!canUse(account, APP_KEY)) { request.noAccess = true; return null; }

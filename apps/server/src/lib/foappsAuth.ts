@@ -25,6 +25,8 @@ export interface Foapps {
   accountForToken(token: string | undefined): Promise<Account | null>;
   /** Looks an account up by its public name (e.g. to share with someone who never opened this app). */
   accountByNickname(nickname: string): Promise<Account | null>;
+  /** An account by id with its apps, or null when blocked or gone (for the Windows app's device tokens). */
+  accountById(id: number): Promise<Account | null>;
   /** The apps an account's groups may use (for requests made with an app's own API token instead of the cookie). */
   appsFor(accountId: number): Promise<string[]>;
   /** Forget cached answers (tests). */
@@ -95,6 +97,19 @@ export function connectFoapps(opts: { databaseUrl: string; foappsUrl: string; to
         'SELECT id, email, nickname, locale, is_admin FROM users WHERE nickname = ? AND blocked = 0 AND email_verified_at IS NOT NULL LIMIT 1',
         [nickname]);
       return rows[0] ? toAccount(rows[0]) : null;
+    },
+    async accountById(accountId) {
+      const key = `id:${accountId}`;
+      const hit = cache.get(key);
+      if (hit && Date.now() - hit.at < CACHE_MS) return hit.account;
+      const [rows] = await pool.query<mysql.RowDataPacket[]>(
+        'SELECT id, email, nickname, locale, is_admin FROM users WHERE id = ? AND blocked = 0 AND email_verified_at IS NOT NULL LIMIT 1',
+        [accountId]);
+      const account = rows[0] ? toAccount(rows[0]) : null;
+      if (account && !account.isAdmin) account.apps = await appsOf(account.id);
+      if (cache.size > 5000) cache.clear();
+      cache.set(key, { account, at: Date.now() });
+      return account;
     },
     appsFor: (accountId) => appsOf(accountId),
     clearCache: () => cache.clear(),

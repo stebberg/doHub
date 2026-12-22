@@ -183,6 +183,42 @@ function PushoverCard({ s, set }: { s: Integrations; set: (v: Integrations) => v
   );
 }
 
+interface DeviceView { id: string; name: string; createdAt: string; lastSeenAt: string | null; appVersion: string | null; current: boolean }
+
+/** Computers signed in with the doHub Windows app (do.foapps.com/pair). */
+function WindowsCard() {
+  const [devices, setDevices] = useState<DeviceView[] | null>(null);
+  const reload = () => api.get<{ devices: DeviceView[] }>('/devices').then((r) => setDevices(r.devices)).catch(() => undefined);
+  useEffect(() => { void reload(); }, []);
+  const signOut = async (d: DeviceView) => {
+    if (!(await confirmDialog(`Sign out ${d.name}? The doHub app on that computer stops working until it is signed in again.`))) return;
+    await api.del(`/devices/${d.id}`).catch(() => undefined);
+    void reload();
+  };
+  return (
+    <section className="card stack">
+      <h2>Windows app</h2>
+      <p className="muted small">
+        doHub for Windows has all of doHub in its own window, and can bring in Jira tickets as items.
+        Download it on <a href="https://foapps.com/dohub" target="_blank" rel="noreferrer">foapps.com/dohub</a> and
+        sign in with the code it shows.
+      </p>
+      {devices && devices.length > 0 && (
+        <ul className="stack" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+          {devices.map((d) => (
+            <li key={d.id} className="row wrap">
+              <span className="grow"><strong>{d.name}</strong>{d.current && ' (this app)'}
+                <span className="muted small"> · signed in {when(d.createdAt)} · last seen {when(d.lastSeenAt)}{d.appVersion ? ` · version ${d.appVersion}` : ''}</span>
+              </span>
+              <button className="btn secondary" onClick={() => void signOut(d)}>Sign out</button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export default function SettingsPage() {
   const { me } = useSession();
   const [foapps, setFoapps] = useState('https://foapps.com');
@@ -202,6 +238,7 @@ export default function SettingsPage() {
 
       {state ? <TodoistCard s={state} set={setState} /> : <section className="card muted">…</section>}
       {state && <PushoverCard s={state} set={setState} />}
+      <WindowsCard />
     </main>
   );
 }

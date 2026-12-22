@@ -150,3 +150,33 @@ export const tdDeletes = mysqlTable('td_deletes', {
   todoistId: varchar('todoist_id', { length: 48 }).notNull(),
   createdAt: created(),
 }, (t) => [index('td_deletes_user').on(t.userId)]);
+
+/** A computer signed in with the doHub Windows app (it sends `Authorization: Bearer dod_…`; only the hash is kept). */
+export const devices = mysqlTable('devices', {
+  id: varchar('id', { length: 24 }).primaryKey(),
+  userId: int('user_id').notNull(),
+  name: varchar('name', { length: 80 }).notNull(),
+  tokenHash: varchar('token_hash', { length: 64 }).notNull(),
+  appVersion: varchar('app_version', { length: 40 }),
+  lastSeenAt: datetime('last_seen_at', { mode: 'date' }),
+  createdAt: created(),
+}, (t) => [uniqueIndex('devices_token').on(t.tokenHash), index('devices_user').on(t.userId)]);
+
+/** A sign-in the app has started: it shows the code, the person approves it on do.foapps.com/pair. */
+export const pairings = mysqlTable('pairings', {
+  /** sha256 of the pairing id only the app knows. */
+  id: varchar('id', { length: 64 }).primaryKey(),
+  codeHash: varchar('code_hash', { length: 64 }).notNull(),
+  deviceName: varchar('device_name', { length: 80 }).notNull(),
+  /** Set when approved; the token is made when the app picks it up. */
+  userId: int('user_id'),
+  expiresAt: datetime('expires_at', { mode: 'date' }).notNull(),
+}, (t) => [index('pairings_code').on(t.codeHash)]);
+
+/** Things brought in from elsewhere (a Jira ticket from the Windows app): each key only once, even after the item is gone. */
+export const imports = mysqlTable('imports', {
+  userId: int('user_id').notNull(),
+  sourceKey: varchar('source_key', { length: 190 }).notNull(),
+  itemId: int('item_id'),
+  createdAt: created(),
+}, (t) => [primaryKey({ columns: [t.userId, t.sourceKey] })]);

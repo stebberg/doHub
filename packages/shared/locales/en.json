@@ -39,6 +39,7 @@
     "generic": "Something went wrong. Please try again.",
     "invalid_input": "That doesn't look right – check what you entered.",
     "not_found": "It doesn't exist (any more).",
+    "pair_not_found": "That code isn't waiting to be approved. It may have run out (10 minutes) – start the sign-in in the app again.",
     "unauthorized": "You're logged out. Reload the page to log in again.",
     "forbidden": "You can't do that.",
     "rate_limited": "Too many attempts – wait a little and try again.",

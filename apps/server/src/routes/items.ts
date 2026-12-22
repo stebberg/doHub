@@ -35,13 +35,13 @@ async function ancestorsOf(db: DbOrTx, it: Item): Promise<Item[]> {
   return out;
 }
 
-async function siblingIds(db: DbOrTx, userId: number, at: { parentId: number | null; categoryId: number | null }, exceptDone = false) {
+export async function siblingIds(db: DbOrTx, userId: number, at: { parentId: number | null; categoryId: number | null }, exceptDone = false) {
   const rows = await db.select({ id: items.id, doneAt: items.doneAt }).from(items).where(siblingsOf(userId, at))
     .orderBy(asc(items.position), asc(items.id));
   return rows.filter((r) => !exceptDone || !r.doneAt).map((r) => r.id);
 }
 
-async function renumber(db: DbOrTx, ids: number[]) {
+export async function renumber(db: DbOrTx, ids: number[]) {
   // Only rows whose place changed count as changed (for Todoist).
   for (const [i, id] of ids.entries()) await db.update(items).set({ position: i, tdDirty: dirty }).where(and(eq(items.id, id), ne(items.position, i)));
 }

@@ -17,6 +17,7 @@ import { categoryRoutes } from './routes/categories.js';
 import { itemRoutes } from './routes/items.js';
 import { fileRoutes } from './routes/files.js';
 import { integrationRoutes } from './routes/integrations.js';
+import { deviceRoutes } from './routes/devices.js';
 import type { Fetch } from './lib/todoist.js';
 import { cancelKicks } from './lib/sync.js';
 
@@ -39,6 +40,7 @@ export async function buildApp(ctx: AppContext, opts: { webDist?: string; logger
   app.decorateRequest('user', null);
 
   app.decorateRequest('noAccess', false);
+  app.decorateRequest('deviceId', null);
   app.addHook('onRequest', async (request) => {
     if (!request.url.startsWith('/api/')) return;
     // Changes must come from our own pages (cookies are SameSite=Lax, this closes the rest).
@@ -69,6 +71,7 @@ export async function buildApp(ctx: AppContext, opts: { webDist?: string; logger
     await itemRoutes(api, ctx);
     await fileRoutes(api, ctx);
     await integrationRoutes(api, ctx);
+    await deviceRoutes(api, ctx);
   }, { prefix: '/api' });
 
   // In production the same Node app serves the built web app (single domain, no CORS).
