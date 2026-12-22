@@ -114,11 +114,12 @@ jobs:
           $S "$SSH_USER@$SSH_HOST" "mkdir -p '$DATA_PATH/downloads'"
           rsync -az --delay-updates -e "$S" dist/*.zip "$SSH_USER@$SSH_HOST:$DATA_PATH/downloads/"
           rsync -az -e "$S" dist/latest.json "$SSH_USER@$SSH_HOST:$DATA_PATH/downloads/"
-          keep=$(cd dist && ls *.zip | tr '\n' ' ')
+          # One argument (ssh joins arguments with spaces): the names, comma-separated.
+          keep=$(cd dist && ls *.zip | paste -sd, -)
           $S "$SSH_USER@$SSH_HOST" bash -s -- "$DATA_PATH/downloads" "$keep" <<'REMOTE'
           set -e
           cd "$1"
-          for f in *.zip; do [ -e "$f" ] || continue; case " $2 " in *" $f "*) ;; *) echo "removing $f"; rm -f -- "$f";; esac; done
+          for f in *.zip; do [ -e "$f" ] || continue; case ",$2," in *",$f,"*) ;; *) echo "removing $f"; rm -f -- "$f";; esac; done
           ls -la
           REMOTE
           curl -fsS --max-time 20 https://foapps.com/api/downloads/dohub; echo
