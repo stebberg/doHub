@@ -130,6 +130,14 @@ export function Sidebar({ onNavigate, onQuickAdd }: { onNavigate: () => void; on
       .then((r) => setDated({ today: r.items.length })).catch(() => undefined);
   }, [data]);
 
+  useEffect(() => {
+    if (!me) return;
+    const cfg = { nickname: me.nickname, settings: () => { nav('/settings'); onNavigate(); }, logout: () => void logout() };
+    const w = window as unknown as UserMenuWindow;
+    w.foappsUserMenuConfig = cfg;
+    w.foappsUserMenu?.configure(cfg);
+  }, [me, nav, onNavigate, logout]);
+
   return (
     <nav className="sidebar">
       <div className="side-head">
@@ -141,12 +149,14 @@ export function Sidebar({ onNavigate, onQuickAdd }: { onNavigate: () => void; on
             do<span className="hub">Hub</span><svg className="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
           </a>
         </span>
-        <button className="who" title={me?.nickname} onClick={(e) => {
+        {/* The foapps user menu (foapps.com/usermenu.js), the same in every hub; this one only if that script is missing. */}
+        <button className="foapps-avatar who" data-foapps-usermenu="" title={me?.nickname} onClick={(e) => {
+          if (hasUserMenu()) return;
           const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
           openMenu(r.right, r.bottom + 4, [
             { label: t('nav.settings'), onClick: () => { nav('/settings'); onNavigate(); } },
             { label: t('nav.account'), onClick: () => void publicConfig().then((c) => window.open(`${c.foappsUrl}/account`, '_blank')) },
-            { label: '🐞 Bug or idea…', onClick: () => openFeedback() },
+            { label: 'Bugs & ideas', onClick: () => openFeedback() },
             { separator: true, label: '' },
             { label: t('nav.logout'), onClick: () => void logout() },
           ], true);
@@ -185,6 +195,9 @@ export function Sidebar({ onNavigate, onQuickAdd }: { onNavigate: () => void; on
     </nav>
   );
 }
+
+interface UserMenuWindow { foappsUserMenu?: { configure(c: object): void }; foappsUserMenuConfig?: object }
+const hasUserMenu = () => !!(window as unknown as UserMenuWindow).foappsUserMenu;
 
 /** The foapps quick form for a bug or idea (foapps.com/feedback.js in index.html); without it, the foapps page. */
 function openFeedback() {

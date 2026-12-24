@@ -112,6 +112,11 @@ select { width: auto; }
 
 /* ---- Shell: sidebar + content ---- */
 .shell { height: 100%; display: grid; grid-template-columns: var(--side-w) minmax(0, 1fr); }
+/* An invisible margin on wide screens, as on foapps.com: the hub stays at most 1200px wide, centred. */
+@media (min-width: 1201px) {
+  body { background: var(--side); }
+  .shell { max-width: 1200px; margin: 0 auto; border-inline: 1px solid var(--border); background: var(--bg); }
+}
 .content { min-width: 0; overflow: auto; }
 .mobile-bar, .drawer-backdrop { display: none; }
 .main { max-width: 820px; margin: 0 auto; padding: 28px 32px 80px; }
@@ -127,7 +132,7 @@ select { width: auto; }
 .brand .hub { color: var(--accent); margin-left: -8px; }
 .brand-mark { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; background: var(--accent); color: var(--accent-text); }
 .who {
-  width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--accent-soft); color: var(--accent);
+  width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--foapps-avatar, var(--accent)); color: #fff;
   font-weight: 700; cursor: pointer;
 }
 .add-task {
